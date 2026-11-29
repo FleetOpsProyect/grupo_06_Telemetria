@@ -37,8 +37,27 @@ services:
       driver: json-file
       options: {max-size: "10m", max-file: "3"}
 
+  pgadmin:
+    image: dpage/pgadmin4
+    container_name: telemetria-pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD}
+    ports:
+      - "127.0.0.1:5050:80"
+    volumes:
+      - telemetria_pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [fleetops_net]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
 volumes:
   telemetria_pg_data:
+  telemetria_pgadmin_data:
 
 networks:
   fleetops_net:
