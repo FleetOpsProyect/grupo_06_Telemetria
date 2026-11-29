@@ -103,6 +103,7 @@ def obtener_ruta_por_asignacion(
     summary="Consultar detalle completo de una ruta por ID (HU-05)",
     responses={
         200: {"model": RouteDetailDTO, "description": "Detalle de la ruta"},
+        401: {"model": ErrorResponse, "description": "NO_AUTENTICADO"},
         404: {"model": ErrorResponse, "description": "RUTA_NO_ENCONTRADA"},
         503: {"model": ErrorResponse, "description": "SERVICIO_NO_DISPONIBLE"},
     },

@@ -110,13 +110,39 @@ ruff format --check .
 mypy app
 ```
 
-### 4. Levantar con Docker Compose
+### 4. Levantar todo el stack de una vez con Docker Compose
+
+`docker-compose.yml` construye automáticamente la imagen del microservicio desde el `Dockerfile` y levanta **FastAPI + PostgreSQL 16 + pgAdmin** en un solo comando:
+
 ```bash
+# (Opcional) Crear tu archivo .env a partir de la plantilla
+cp .env.example .env
+
+# Construir el Dockerfile y levantar todos los servicios (API, PostgreSQL y pgAdmin)
 docker compose up --build
 
+# O en segundo plano (modo detached)
+docker compose up --build -d
 ```
 
-El servicio estará disponible en `http://localhost:8000` con documentación interactiva Swagger en `http://localhost:8000/docs`.
+| Servicio | Contenedor | URL / Puerto | Credenciales por defecto / Verificación |
+| :--- | :--- | :--- | :--- |
+| **API Telemetría (`Dockerfile`)** | `fleetops_telemetria_app` | `http://localhost:8000` | Swagger: `http://localhost:8000/docs` · Health: `GET /health` |
+| **PostgreSQL 16** | `fleetops_telemetria_db` | `localhost:5432` *(configurable vía `POSTGRES_PORT`)* | DB: `telemetria_db` · User: `telemetria_user` · Pass: `telemetria_password` |
+| **pgAdmin 4** | `fleetops_telemetria_pgadmin` | `http://localhost:5050` | Email: `admin@fleetops.local` · Pass: `admin123` *(Host BD interno: `postgres`, Puerto: `5432`)* |
+
+Comandos útiles:
+```bash
+# Ver estado y logs en vivo
+docker compose ps
+docker compose logs -f telemetria-service
+
+# Detener los contenedores conservando los datos del volumen
+docker compose down
+
+# Detener y borrar volúmenes para iniciar con la BD limpia desde cero
+docker compose down -v
+```
  
 
 

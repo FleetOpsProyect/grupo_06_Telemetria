@@ -21,6 +21,7 @@ router = APIRouter(prefix="/route", tags=["Rutas"])
     responses={
         200: {"model": RouteFinishedResponseDTO, "description": "Ruta FINALIZADA"},
         400: {"model": ErrorResponse, "description": "DATOS_INVALIDOS o JSON_INVALIDO"},
+        401: {"model": ErrorResponse, "description": "NO_AUTENTICADO"},
         404: {"model": ErrorResponse, "description": "RUTA_NO_ENCONTRADA"},
         409: {"model": ErrorResponse, "description": "ESTADO_RUTA_INVALIDO"},
         503: {"model": ErrorResponse, "description": "SERVICIO_NO_DISPONIBLE"},

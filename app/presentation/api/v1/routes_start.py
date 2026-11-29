@@ -1,4 +1,4 @@
-"""Endpoint HU-01: el conductor inicia la ruta de su asignación."""
+"""Endpoint HU-01: el conductor inicia la ruta de su asignación (POST /route/start)."""
 
 from typing import Any
 
@@ -11,7 +11,7 @@ from app.application.services.start_service import StartRouteService
 from app.core.security import verify_authorization
 from app.presentation.dependencies import get_start_route_service
 
-router = APIRouter(prefix="/routes", tags=["Routes"])
+router = APIRouter(prefix="/route", tags=["Rutas"])
 
 
 @router.post(
@@ -22,6 +22,7 @@ router = APIRouter(prefix="/routes", tags=["Routes"])
     responses={
         201: {"model": RouteResponseDTO, "description": "Ruta iniciada en estado EN_CURSO"},
         400: {"model": ErrorResponse, "description": "DATOS_INVALIDOS o JSON_INVALIDO"},
+        401: {"model": ErrorResponse, "description": "NO_AUTENTICADO"},
         404: {"model": ErrorResponse, "description": "ASIGNACION_NO_ENCONTRADA"},
         409: {"model": ErrorResponse, "description": "ASIGNACION_NO_PENDIENTE o RUTA_DUPLICADA"},
         503: {
@@ -37,6 +38,6 @@ def start_route(
 ) -> RouteResponseDTO:
     """
     Valida la asignación contra el MS de Asignaciones, registra la ruta EN_CURSO con origen
-    en el Centro de Operaciones y deja RutaIniciadaEvent en outbox_eventos.
+    en el Centro de Operaciones y deja el evento de inicio pendiente en outbox_eventos.
     """
     return service.start_route(dto)
