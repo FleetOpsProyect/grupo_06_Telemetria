@@ -87,3 +87,25 @@ class ValidationError(AppError):
 
 
 ValidationException = ValidationError
+
+
+class UnauthorizedError(AppError):
+    """Error de autenticación por token JWT ausente, inválido o expirado (HTTP 401)."""
+
+    def __init__(
+        self,
+        message: str = "Token de autorización ausente o inválido",
+        code: str = "NO_AUTENTICADO",
+    ) -> None:
+        super().__init__(code=code, message=message)
+
+
+class ForbiddenError(AppError):
+    """Error de autorización por rol insuficiente o acceso a recurso ajeno (HTTP 403)."""
+
+    def __init__(
+        self,
+        message: str = "No tiene permisos para acceder a este recurso",
+        code: str = "ACCESO_DENEGADO",
+    ) -> None:
+        super().__init__(code=code, message=message)
