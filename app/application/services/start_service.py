@@ -1,7 +1,6 @@
 """Caso de uso HU-01: iniciar la ruta asociada a una asignación PENDIENTE."""
 
 import json
-from dataclasses import asdict
 from uuid import uuid4
 
 from app.application.dtos.route import RouteResponseDTO
@@ -16,8 +15,7 @@ from app.core.logging import logger
 from app.domain.models.events import (
     ROUTE_STARTED_EVENT,
     ROUTE_STARTED_ROUTING_KEY,
-    EventEnvelope,
-    route_started_data,
+    route_started_event,
 )
 from app.domain.models.route import Route
 from app.domain.ports.external_services import IAssignmentsClient
@@ -39,7 +37,7 @@ class StartRouteService:
 
     1. Unicidad local: una asignación tiene una sola ruta (409 RUTA_DUPLICADA).
     2. Validación síncrona con Asignaciones (404 / 409 ASIGNACION_NO_PENDIENTE / 503).
-    3. Guarda la ruta EN_CURSO y RutaIniciadaEvent en outbox_eventos en la MISMA transacción.
+    3. Guarda la ruta EN_CURSO y route_started_event en outbox_eventos en la MISMA transacción.
     """
 
     def __init__(
@@ -93,15 +91,13 @@ class StartRouteService:
 
     def _persist_with_event(self, route: Route) -> None:
         """Transactional Outbox: la ruta y su evento se confirman juntos o no se confirma nada."""
-        envelope = EventEnvelope.create(
-            tipo_evento=ROUTE_STARTED_EVENT, datos=route_started_data(route)
-        )
+        envelope = route_started_event(route)
         record = OutboxRecord(
             id=str(uuid4()),
-            evento_id=envelope.evento_id,
-            tipo_evento=envelope.tipo_evento,
+            evento_id=str(envelope["event_id"]),
+            tipo_evento=ROUTE_STARTED_EVENT,
             routing_key=ROUTE_STARTED_ROUTING_KEY,
-            payload_json=json.dumps(asdict(envelope), ensure_ascii=False),
+            payload_json=json.dumps(envelope, ensure_ascii=False),
         )
         try:
             self.route_repo.add(route)

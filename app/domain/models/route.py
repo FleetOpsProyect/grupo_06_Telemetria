@@ -72,6 +72,15 @@ class Route:
         self.destino = destino
         self.distancia_recorrida_km = distancia_km
 
+    def interrupt(self, hora_fin: datetime, posicion: Coordinate, distancia_km: float) -> None:
+        """Cierra una ruta activa conservando su última posición simulada."""
+        if not self.en_curso:
+            raise ValueError("Solo una ruta EN_CURSO puede interrumpirse")
+        self.estado = RouteStatus.INTERRUMPIDA
+        self.hora_fin = hora_fin
+        self.destino = posicion
+        self.distancia_recorrida_km = distancia_km
+
     @classmethod
     def start_new(
         cls,

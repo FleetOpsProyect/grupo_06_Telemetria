@@ -1,24 +1,45 @@
-"""Modelos base y estructuras de sobre estándar para mensajería y eventos de dominio."""
+"""Contratos SNS de inicio y cierre de las rutas de Telemetría."""
 
-from dataclasses import dataclass
-from datetime import UTC, datetime
-from typing import Generic, TypeVar
+from datetime import UTC, datetime, timedelta, timezone
 from uuid import uuid4
 
-from app.domain.models.route import Route
+from app.domain.models.route import Route, RouteStatus
 
-T = TypeVar("T")
-# HU-01: evento de inicio de ruta (consumido por Asignaciones para pasar a EN_CURSO)
-ROUTE_STARTED_EVENT = "RutaIniciadaEvent"
+ROUTE_STARTED_EVENT = "route_started_event"
 ROUTE_STARTED_ROUTING_KEY = "telemetria.ruta.iniciada"
-# HU-03: evento de cierre de ruta según el contrato del DAS V2 (sección 10.1)
 ROUTE_COMPLETED_EVENT = "route_completed_event"
 ROUTE_COMPLETED_ROUTING_KEY = "telemetria.ruta.finalizada"
 EVENT_SOURCE = "fleetops-telemetria"
+FLEETOPS_TIMEZONE = timezone(timedelta(hours=-5))
+
+
+def _envelope(
+    event_type: str,
+    occurred_at: datetime,
+    payload: dict[str, object],
+    data: dict[str, object],
+    correlation_id: str | None,
+) -> dict[str, object]:
+    """Un único evento con el sobre del catálogo y la proyección del DAS."""
+    event_id = str(uuid4())
+    return {
+        "event_id": event_id,
+        "event_type": event_type,
+        "occurred_at": occurred_at.astimezone(FLEETOPS_TIMEZONE).isoformat(),
+        "source": "telemetry",
+        "correlation_id": correlation_id or event_id,
+        "data": data,
+        "evento_id": event_id,
+        "tipo_evento": event_type,
+        "origen": EVENT_SOURCE,
+        "timestamp": occurred_at.astimezone(UTC).isoformat(),
+        "version": "1.0",
+        "payload": payload,
+    }
 
 
 def route_started_data(route: Route) -> dict[str, object]:
-    """Construye el bloque de datos de RutaIniciadaEvent a partir de la entidad de Route."""
+    """Datos del inicio en el esquema del DAS."""
     return {
         "ruta_id": route.id,
         "asignacion_id": route.asignacion_id,
@@ -27,24 +48,37 @@ def route_started_data(route: Route) -> dict[str, object]:
         "estado": route.estado.value,
         "coordenada_origen": {"latitud": route.origen.latitud, "longitud": route.origen.longitud},
         "hora_inicio": route.hora_inicio.isoformat(),
-        "hora_fin": route.hora_fin.isoformat() if route.hora_fin else None,
     }
 
 
-def route_completed_event(route: Route) -> dict[str, object]:
-    """
-    Sobre de route_completed_event tal como lo define el DAS V2:
-    evento_id, tipo_evento, origen, timestamp, version y payload.
-    """
-    if route.hora_fin is None or route.distancia_recorrida_km is None:
-        raise ValueError("La ruta debe estar finalizada para emitir route_completed_event")
-    return {
-        "evento_id": str(uuid4()),
-        "tipo_evento": ROUTE_COMPLETED_EVENT,
-        "origen": EVENT_SOURCE,
-        "timestamp": datetime.now(UTC).isoformat(),
-        "version": "1.0",
-        "payload": {
+def route_started_event(route: Route, correlation_id: str | None = None) -> dict[str, object]:
+    return _envelope(
+        ROUTE_STARTED_EVENT,
+        route.hora_inicio,
+        route_started_data(route),
+        {
+            "route_id": route.id,
+            "assignment_id": route.asignacion_id,
+            "vehicle_id": route.vehiculo_id,
+            "driver_id": route.conductor_id,
+            "route_status": "IN_PROGRESS",
+            "origin": {"latitude": route.origen.latitud, "longitude": route.origen.longitud},
+            "started_at": route.hora_inicio.astimezone(FLEETOPS_TIMEZONE).isoformat(),
+        },
+        correlation_id,
+    )
+
+
+def route_completed_event(route: Route, correlation_id: str | None = None) -> dict[str, object]:
+    """Un solo contrato de cierre para HU-03 (normal) y HU-04 (interrupción)."""
+    if route.en_curso or route.hora_fin is None or route.distancia_recorrida_km is None:
+        raise ValueError("La ruta debe estar cerrada para emitir route_completed_event")
+
+    route_status = "INTERRUPTED" if route.estado == RouteStatus.INTERRUMPIDA else "COMPLETED"
+    return _envelope(
+        ROUTE_COMPLETED_EVENT,
+        route.hora_fin,
+        {
             "ruta_id": route.id,
             "asignacion_id": route.asignacion_id,
             "vehiculo_id": route.vehiculo_id,
@@ -54,28 +88,15 @@ def route_completed_event(route: Route) -> dict[str, object]:
             "hora_fin": route.hora_fin.isoformat(),
             "distancia_recorrida_km": route.distancia_recorrida_km,
         },
-    }
-
-
-@dataclass(frozen=True)
-class EventEnvelope(Generic[T]):
-    """Sobre estándar obligatorio para intercambio de eventos entre microservicios."""
-
-    evento_id: str
-    tipo_evento: str
-    version: str
-    fecha_evento: str
-    origen: str
-    datos: T
-
-    @classmethod
-    def create(cls, tipo_evento: str, datos: T, origen: str = "telemetria") -> "EventEnvelope[T]":
-        """Construye un sobre de evento con identificador UUID y timestamp UTC actual."""
-        return cls(
-            evento_id=str(uuid4()),
-            tipo_evento=tipo_evento,
-            version="1.0",
-            fecha_evento=datetime.now(UTC).isoformat(),
-            origen=origen,
-            datos=datos,
-        )
+        {
+            "route_id": route.id,
+            "assignment_id": route.asignacion_id,
+            "vehicle_id": route.vehiculo_id,
+            "driver_id": route.conductor_id,
+            "route_status": route_status,
+            "started_at": route.hora_inicio.astimezone(FLEETOPS_TIMEZONE).isoformat(),
+            "finished_at": route.hora_fin.astimezone(FLEETOPS_TIMEZONE).isoformat(),
+            "distance_km": route.distancia_recorrida_km,
+        },
+        correlation_id,
+    )

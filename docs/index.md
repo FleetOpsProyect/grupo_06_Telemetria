@@ -6,6 +6,10 @@ Bienvenido al repositorio de documentación del microservicio **Telemetría y Ru
 
 ## Índice de Documentos
 
+- [**HU-04: flujo vigente, SNS/SQS y demo Swagger**](07_hu04_interrupcion_ruta.md).
+  Para la interrupción de rutas, esta guía usa el catálogo actualizado y
+  sustituye las referencias históricas a RabbitMQ.
+
 1. [**01. Contexto de Negocio y Dominio**](file:///b:/Projects/Universidad/DSIII/grupo_06_Telemetria/docs/01_contexto_y_negocio.md)
    * Visión general del microservicio en el **Proceso 5: Registro de Combustible y Telemetría (Rutas)**.
    * Problemática de las planillas físicas de combustible y auditoría extemporánea.
