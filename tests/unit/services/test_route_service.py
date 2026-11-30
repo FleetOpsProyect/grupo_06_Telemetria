@@ -93,8 +93,9 @@ def test_evento_ruta_iniciada_tiene_sobre_estandar_y_datos(mocks: dict[str, Magi
     assert record.estado == "PENDIENTE"
     envelope = json.loads(record.payload_json)
     assert envelope["evento_id"] == record.evento_id
-    assert envelope["datos"]["ruta_id"] == result.id
-    assert envelope["datos"]["hora_inicio"] == result.hora_inicio
+    assert envelope["event_type"] == "route_started_event"
+    assert envelope["payload"]["ruta_id"] == result.id
+    assert envelope["payload"]["hora_inicio"] == result.hora_inicio
 
 
 # ---------- Reglas de negocio (criterios 2 y 4) ----------

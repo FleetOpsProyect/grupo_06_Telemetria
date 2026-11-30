@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     sqs_queue_url: str = Field(
         default="", description="URL de la cola SQS de la que Telemetría consume eventos"
     )
+    sqs_dlq_url: str = Field(
+        default="", description="URL de la DLQ SQS para mensajes inválidos o agotados"
+    )
+    hu04_demo_enabled: bool = Field(
+        default=False, description="Habilita la demo aislada de HU-04 solo en desarrollo"
+    )
     sqs_wait_time_seconds: int = Field(
         default=20, description="Espera de long polling por cada lectura de SQS (0-20 s)"
     )

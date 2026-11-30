@@ -1,19 +1,15 @@
 """Persistencia del flujo de mensajes de Asignaciones en una sesión compartida."""
 
-from datetime import datetime
-
-from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import Insert as PostgresInsert
 from sqlalchemy.dialects.sqlite import Insert as SQLiteInsert
 from sqlalchemy.orm import Session
 
-from app.domain.models.route import Route, RouteStatus
+from app.domain.models.route import Route
 from app.domain.models.travel_plan import Coordinate, TravelPlan
 from app.domain.ports.repositories import OutboxRecord
 from app.infrastructure.db.orm_models import (
     OutboxModel,
     ProcessedEventModel,
-    RouteModel,
     TravelPlanModel,
 )
 from app.infrastructure.repositories.route_repository import SqlAlchemyRouteRepository
@@ -72,14 +68,8 @@ class SqlAlchemyAssignmentMessageStore:
     def get_active_route(self, assignment_id: str) -> Route | None:
         return SqlAlchemyRouteRepository(self.session).get_active_route_by_asignacion(assignment_id)
 
-    def close_active_route(self, route_id: str, finished_at: datetime) -> bool:
-        stmt = (
-            update(RouteModel)
-            .where(RouteModel.id == route_id, RouteModel.estado == RouteStatus.EN_CURSO.value)
-            .values(estado=RouteStatus.INTERRUMPIDA.value, hora_fin=finished_at)
-            .returning(RouteModel.id)
-        )
-        return self.session.execute(stmt).scalar_one_or_none() is not None
+    def close_active_route(self, route: Route) -> bool:
+        return SqlAlchemyRouteRepository(self.session).finish(route)
 
     def add_outbox(self, record: OutboxRecord) -> None:
         self.session.add(

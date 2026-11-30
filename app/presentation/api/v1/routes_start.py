@@ -37,6 +37,6 @@ def start_route(
 ) -> RouteResponseDTO:
     """
     Valida la asignación contra el MS de Asignaciones, registra la ruta EN_CURSO con origen
-    en el Centro de Operaciones y deja RutaIniciadaEvent en outbox_eventos.
+    en el Centro de Operaciones y deja route_started_event en outbox_eventos.
     """
     return service.start_route(dto)

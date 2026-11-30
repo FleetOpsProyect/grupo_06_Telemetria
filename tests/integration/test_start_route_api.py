@@ -75,7 +75,9 @@ def test_deja_ruta_iniciada_event_pendiente_en_outbox(
     assert len(outbox) == 1
     assert outbox[0].routing_key == "telemetria.ruta.iniciada"
     assert outbox[0].estado == "PENDIENTE"
-    assert json.loads(outbox[0].payload_json)["datos"]["ruta_id"] == response.json()["id"]
+    event = json.loads(outbox[0].payload_json)
+    assert event["event_type"] == "route_started_event"
+    assert event["payload"]["ruta_id"] == response.json()["id"]
 
 
 def test_ignora_coordenadas_enviadas_por_el_cliente(

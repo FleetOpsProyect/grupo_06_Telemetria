@@ -103,8 +103,11 @@ def test_guarda_route_completed_event_con_contrato_del_das(mocks: dict[str, Magi
     assert record.tipo_evento == ROUTE_COMPLETED_EVENT
     assert record.routing_key == ROUTE_COMPLETED_ROUTING_KEY
     event = json.loads(record.payload_json)
-    assert set(event) == {"evento_id", "tipo_evento", "origen", "timestamp", "version", "payload"}
     assert event["tipo_evento"] == "route_completed_event"
+    assert event["event_type"] == "route_completed_event"
+    assert event["event_id"] == record.evento_id
+    assert event["data"]["route_status"] == "COMPLETED"
+    assert event["data"]["distance_km"] == result.distancia_recorrida_km
     assert event["evento_id"] == record.evento_id
     assert event["payload"] == {
         "ruta_id": "ruta-1",
