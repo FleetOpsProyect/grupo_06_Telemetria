@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.exceptions import DatabaseUnavailableError
 from app.domain.models.route import Coordinate, Route, RouteStatus
-from app.infrastructure.db.orm_models import RouteModel
+from app.infrastructure.db.orm_models import LogModel, RouteModel
 from app.infrastructure.db.session import normalize_database_url
 from app.infrastructure.repositories.route_repository import SqlAlchemyRouteRepository
 from app.main import app
@@ -151,10 +151,12 @@ def test_assignment_ruta_en_curso_retorna_200_y_no_muta_estado(
     assert body["origen"] == {"latitud": 3.4516, "longitud": -76.532}
     assert body["destino"] is None
 
-    # Verifica operación de solo lectura en BD
+    # Verifica operación de solo lectura en BD (`routes`) y auditoría en `logs`
     stored = db_session.execute(select(RouteModel).where(RouteModel.id == "r-activa")).scalar_one()
-    assert stored.estado == "EN_CURSO"
-    assert stored.hora_fin is None
+    assert stored.status == "IN_PROGRESS"
+    assert stored.ended_at is None
+    logs = db_session.execute(select(LogModel)).scalars().all()
+    assert any(log.code == "DRIVER_ROUTE_FOUND" and log.route_id == "r-activa" for log in logs)
 
 
 @pytest.mark.parametrize("estado", [RouteStatus.FINALIZADA, RouteStatus.INTERRUMPIDA])

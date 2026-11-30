@@ -15,19 +15,18 @@ router = APIRouter(tags=["Health"])
 
 @router.get(
     "/health",
-    summary="Diagnóstico de salud del servicio y dependencias",
+    summary="Diagnóstico de salud del servicio y dependencias (HU-06)",
     response_description="Estado de operatividad del microservicio, BD y broker",
 )
 def health_check(response: Response, db: Session = Depends(get_db)) -> dict[str, str]:
     """
-    Endpoint público (sin autenticación JWT) para probes de AWS ALB y Kubernetes.
+    Endpoint público (sin autenticación JWT) para probes de AWS ALB y Docker.
 
     - Sondeo activo a Base de Datos (SELECT 1 con timeout de 1.0 s).
     - Sondeo a AWS SNS/SQS (tópico y cola accesibles; resultado en caché 30 s).
-    - Retorna 200 OK si ambos están UP; 503 Service Unavailable si alguno está DOWN.
+    - Retorna 200 OK si ambos están UP; 503 Service Unavailable (`SERVICIO_DEGRADADO`) si fallan.
     - Fuera de producción, la mensajería sin configurar se reporta DISABLED sin fallar.
     """
-    # 1. Probar base de datos
     db_status = "DOWN"
     try:
         db.execute(text("SELECT 1"))
@@ -35,22 +34,21 @@ def health_check(response: Response, db: Session = Depends(get_db)) -> dict[str,
     except Exception:
         db_status = "DOWN"
 
-    # 2. Probar mensajería AWS (SNS/SQS)
     broker_status = check_messaging()
     broker_ok = broker_status == "UP" or (
         broker_status == "DISABLED" and settings.environment != "production"
     )
 
-    # 3. Evaluar estado global
     is_healthy = (db_status == "UP") and broker_ok
-    overall_status = "UP" if is_healthy else "DOWN"
-
-    if not is_healthy:
-        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-
-    return {
-        "status": overall_status,
+    payload: dict[str, str] = {
+        "status": "UP" if is_healthy else "DOWN",
         "database": db_status,
         "broker": broker_status,
         "timestamp": datetime.now(UTC).isoformat(),
     }
+
+    if not is_healthy:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        payload["codigo"] = "SERVICIO_DEGRADADO"
+
+    return payload

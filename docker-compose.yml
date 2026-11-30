@@ -23,23 +23,29 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    image: fleetops-telemetria:local
     container_name: fleetops_telemetria_app
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${PORT:-8000}:8000"
     environment:
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - DEBUG=${DEBUG:-True}
+      - PORT=8000
       - DATABASE_URL=postgresql://${POSTGRES_USER:-telemetria_user}:${POSTGRES_PASSWORD:-telemetria_password}@postgres:5432/${POSTGRES_DB:-telemetria_db}
       - AWS_REGION=${AWS_REGION:-us-east-2}
       - SNS_TOPIC_ARN=${SNS_TOPIC_ARN:-}
       - SQS_QUEUE_URL=${SQS_QUEUE_URL:-}
       - SQS_DLQ_URL=${SQS_DLQ_URL:-}
+      - MESSAGING_WORKERS_ENABLED=${MESSAGING_WORKERS_ENABLED:-False}
       - HU04_DEMO_ENABLED=${HU04_DEMO_ENABLED:-false}
-      - ASSIGNMENTS_SERVICE_URL=${ASSIGNMENTS_SERVICE_URL:-http://assignments:8001}
-      - ASSIGNMENTS_TIMEOUT_SECONDS=2.0
-      - CIRCUIT_BREAKER_FAILURE_THRESHOLD=5
-      - CIRCUIT_BREAKER_RECOVERY_TIMEOUT_SECONDS=30.0
-      - PORT=8000
-      - DEBUG=True
+      - ASSIGNMENTS_BASE_URL=${ASSIGNMENTS_BASE_URL:-http://assignments:8001}
+      - ASSIGNMENTS_GET_PATH=${ASSIGNMENTS_GET_PATH:-/asignaciones/{asignacion_id}}
+      - ASSIGNMENTS_TIMEOUT_SECONDS=${ASSIGNMENTS_TIMEOUT_SECONDS:-2.0}
+      - CIRCUIT_BREAKER_FAILURE_THRESHOLD=${CIRCUIT_BREAKER_FAILURE_THRESHOLD:-5}
+      - CIRCUIT_BREAKER_RECOVERY_TIMEOUT_SECONDS=${CIRCUIT_BREAKER_RECOVERY_TIMEOUT_SECONDS:-30.0}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-dev-secret-key-change-in-production-at-all-costs-32chars}
+      - JWT_ALGORITHM=${JWT_ALGORITHM:-HS256}
     depends_on:
       postgres:
         condition: service_healthy
@@ -83,7 +89,7 @@ services:
     container_name: fleetops_telemetria_pgadmin
     restart: unless-stopped
     environment:
-      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@fleetops.local}
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@fleetops.com}
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-admin123}
     ports:
       - "${PGADMIN_PORT:-5050}:80"

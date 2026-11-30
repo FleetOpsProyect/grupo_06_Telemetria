@@ -41,5 +41,5 @@ def test_from_domain_incluye_estado_hora_y_origen() -> None:
 
     assert dto.estado == "EN_CURSO"
     assert dto.hora_inicio == route.hora_inicio.isoformat()
-    assert dto.coordenada_origen.latitud == 3.4516
-    assert dto.coordenada_origen.longitud == -76.5320
+    assert dto.origen_latitud == 3.4516
+    assert dto.origen_longitud == -76.5320

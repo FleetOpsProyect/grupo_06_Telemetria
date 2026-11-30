@@ -1,4 +1,4 @@
-"""DTOs de consulta paginada, detalle histórico (HU-05) y consulta del conductor (HU-02)."""
+"""DTOs de consulta paginada y detalle de rutas (HU-02 y HU-05, DAS v3 §2.6–§2.8)."""
 
 from typing import Any
 
@@ -14,7 +14,7 @@ def _to_coordinate_dto(coord: Coordinate) -> CoordinateDTO:
 
 
 def _summary_fields(route: Route) -> dict[str, Any]:
-    """Extrae los campos comunes de resumen de una ruta sin duplicación entre DTOs."""
+    """Extrae los campos comunes de resumen de una ruta sin duplicación."""
     return {
         "id": route.id,
         "asignacion_id": route.asignacion_id,
@@ -44,33 +44,15 @@ class RouteSummaryDTO(BaseModel):
 
 
 class RouteDetailDTO(RouteSummaryDTO):
-    """Vista completa de una ruta para GET /route/{id}, incluyendo coordenadas."""
-
-    conductor_id: str
-    coordenada_origen: CoordinateDTO
-    coordenada_destino: CoordinateDTO | None
-
-    @classmethod
-    def from_domain(cls, route: Route) -> "RouteDetailDTO":
-        """Mapea la entidad de dominio Route al detalle completo con origen y destino."""
-        return cls(
-            **_summary_fields(route),
-            conductor_id=route.conductor_id,
-            coordenada_origen=_to_coordinate_dto(route.origen),
-            coordenada_destino=_to_coordinate_dto(route.destino) if route.destino else None,
-        )
-
-
-class DriverAssignmentRouteDTO(RouteSummaryDTO):
-    """Vista de ruta por asignación para el conductor autenticado (HU-02)."""
+    """Vista completa de una ruta para GET /route/{id} y GET /route/assignment/{id} (DAS v3)."""
 
     conductor_id: str
     origen: CoordinateDTO
     destino: CoordinateDTO | None
 
     @classmethod
-    def from_domain(cls, route: Route) -> "DriverAssignmentRouteDTO":
-        """Mapea la entidad de dominio Route al contrato de GET /route/assignment/{id}."""
+    def from_domain(cls, route: Route) -> "RouteDetailDTO":
+        """Mapea la entidad de dominio Route al detalle completo con origen y destino."""
         return cls(
             **_summary_fields(route),
             conductor_id=route.conductor_id,

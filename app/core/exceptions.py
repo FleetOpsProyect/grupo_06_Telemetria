@@ -18,9 +18,6 @@ class AppError(Exception):
         self.details = details or []
 
 
-AppException = AppError
-
-
 class EntityNotFoundError(AppError):
     """Recurso o entidad no encontrada en la base de datos o servicio externo (HTTP 404)."""
 
@@ -84,9 +81,6 @@ class ValidationError(AppError):
         details: list[dict[str, Any]] | None = None,
     ) -> None:
         super().__init__(code=code, message=message, details=details)
-
-
-ValidationException = ValidationError
 
 
 class UnauthorizedError(AppError):

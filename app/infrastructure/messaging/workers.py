@@ -12,6 +12,7 @@ from app.infrastructure.messaging.publisher import (
     SnsEventPublisher,
     dispatch_pending_outbox_events,
 )
+from app.infrastructure.repositories.audit_repositories import SqlAlchemyAuditLogRepository
 from app.infrastructure.repositories.outbox_repository import SqlAlchemyOutboxRepository
 
 CONSUMER_ERROR_BACKOFF_SECONDS = 5.0
@@ -36,7 +37,9 @@ class MessagingWorkers:
         """Publica en SNS un lote de eventos pendientes del outbox."""
         with self.session_factory() as session:
             sent = dispatch_pending_outbox_events(
-                SqlAlchemyOutboxRepository(session), self.publisher
+                SqlAlchemyOutboxRepository(session),
+                self.publisher,
+                audit_log_repo=SqlAlchemyAuditLogRepository(session),
             )
         if sent:
             logger.info(f"Outbox: {sent} evento(s) publicados en SNS.")
