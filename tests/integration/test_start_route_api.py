@@ -1,20 +1,30 @@
-"""Tests de integración HU-01: POST /api/v1/rutas/iniciar con SQLite en memoria."""
+"""Tests de integración HU-01: POST /route/start con SQLite en memoria."""
 
-import json
 from collections.abc import Generator
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.exceptions import CircuitBreakerOpenError
 from app.domain.ports.external_services import AssignmentSnapshot, IAssignmentsClient
-from app.infrastructure.db.orm_models import OutboxModel, RouteModel
+from app.infrastructure.db.orm_models import EventModel, LogModel, OutboxEventModel, RouteModel
 from app.main import app
 from app.presentation.dependencies import get_assignments_client
 
-URL = "/api/v1/rutas/iniciar"
+URL = "/route/start"
+
+
+def _driver_headers(role: str = "CONDUCTOR", conductor_id: str = "cond-101") -> dict[str, str]:
+    token = jwt.encode(
+        {"sub": conductor_id, "role": role},
+        settings.jwt_secret_key,
+        algorithm=settings.jwt_algorithm,
+    )
+    return {"Authorization": f"Bearer {token}"}
 
 
 class FakeAssignmentsClient(IAssignmentsClient):
@@ -53,29 +63,49 @@ def fake_assignments(client: TestClient) -> Generator[FakeAssignmentsClient, Non
 def test_201_y_get_posterior_devuelve_los_mismos_datos(
     client: TestClient, fake_assignments: FakeAssignmentsClient
 ) -> None:
-    response = client.post(URL, json={"asignacion_id": "asig-001"})
+    response = client.post(URL, json={"asignacion_id": "asig-001"}, headers=_driver_headers())
 
     assert response.status_code == 201
     created = response.json()
     assert created["estado"] == "EN_CURSO"
     assert (created["vehiculo_id"], created["conductor_id"]) == ("veh-501", "cond-101")
-    assert created["coordenada_origen"] == {"latitud": 3.4516, "longitud": -76.532}
+    assert (created["origen_latitud"], created["origen_longitud"]) == (3.4516, -76.532)
 
-    fetched = client.get(f"/api/v1/rutas/{created['id']}")
+    fetched = client.get(f"/route/{created['id']}")
     assert fetched.status_code == 200
-    assert fetched.json() == created
+    detail = fetched.json()
+    assert detail["id"] == created["id"]
+    assert detail["asignacion_id"] == created["asignacion_id"]
+    assert detail["vehiculo_id"] == created["vehiculo_id"]
+    assert detail["conductor_id"] == created["conductor_id"]
+    assert detail["estado"] == created["estado"]
+    assert detail["hora_inicio"] == created["hora_inicio"]
+    assert detail["origen"] == {"latitud": 3.4516, "longitud": -76.532}
 
 
-def test_deja_ruta_iniciada_event_pendiente_en_outbox(
+def test_deja_route_started_event_pendiente_en_outbox(
     client: TestClient, fake_assignments: FakeAssignmentsClient, db_session: Session
 ) -> None:
-    response = client.post(URL, json={"asignacion_id": "asig-outbox"})
+    response = client.post(URL, json={"asignacion_id": "asig-outbox"}, headers=_driver_headers())
+    route_id = response.json()["id"]
 
-    outbox = db_session.execute(select(OutboxModel)).scalars().all()
+    outbox = db_session.execute(select(OutboxEventModel)).scalars().all()
     assert len(outbox) == 1
+    assert outbox[0].route_id == route_id
+    assert outbox[0].event_type == "route_started_event"
     assert outbox[0].routing_key == "telemetria.ruta.iniciada"
-    assert outbox[0].estado == "PENDIENTE"
-    assert json.loads(outbox[0].payload_json)["datos"]["ruta_id"] == response.json()["id"]
+    assert outbox[0].publication_status == "PENDING"
+    assert outbox[0].message["event_type"] == "route_started_event"
+    assert outbox[0].message["payload"]["ruta_id"] == route_id
+
+    events = db_session.execute(select(EventModel)).scalars().all()
+    assert len(events) == 1
+    assert events[0].event_id == outbox[0].event_id
+    assert events[0].route_id == route_id
+    assert events[0].direction == "OUTGOING"
+
+    logs = db_session.execute(select(LogModel)).scalars().all()
+    assert any(log.code == "ROUTE_STARTED" and log.route_id == route_id for log in logs)
 
 
 def test_ignora_coordenadas_enviadas_por_el_cliente(
@@ -83,10 +113,44 @@ def test_ignora_coordenadas_enviadas_por_el_cliente(
 ) -> None:
     payload = {"asignacion_id": "asig-coords", "origen_latitud": 0, "origen_longitud": 0}
 
-    response = client.post(URL, json=payload)
+    response = client.post(URL, json=payload, headers=_driver_headers())
 
     assert response.status_code == 201
-    assert response.json()["coordenada_origen"]["latitud"] == 3.4516
+    assert response.json()["origen_latitud"] == 3.4516
+
+
+# ---------- Seguridad (401 / 403) ----------
+
+
+def test_401_sin_token_y_403_rol_no_conductor(
+    client: TestClient, fake_assignments: FakeAssignmentsClient
+) -> None:
+    no_auth = client.post(URL, json={"asignacion_id": "asig-unauth"})
+    assert no_auth.status_code == 401
+    assert no_auth.json()["codigo"] == "NO_AUTENTICADO"
+
+    wrong_role = client.post(
+        URL, json={"asignacion_id": "asig-admin"}, headers=_driver_headers(role="ADMIN")
+    )
+    assert wrong_role.status_code == 403
+    assert wrong_role.json()["codigo"] == "ACCESO_DENEGADO"
+
+
+def test_403_anti_idor_no_permite_iniciar_asignacion_de_otro_conductor(
+    client: TestClient, fake_assignments: FakeAssignmentsClient, db_session: Session
+) -> None:
+    resp = client.post(
+        URL,
+        json={"asignacion_id": "asig-ajena-start"},
+        headers=_driver_headers(conductor_id="cond-999"),
+    )
+
+    assert resp.status_code == 403
+    assert resp.json()["codigo"] == "ACCESO_DENEGADO"
+    assert db_session.execute(select(RouteModel)).first() is None
+    assert db_session.execute(select(OutboxEventModel)).first() is None
+    logs = db_session.execute(select(LogModel)).scalars().all()
+    assert any(log.code == "ACCESO_DENEGADO" for log in logs)
 
 
 # ---------- Errores (criterios 1, 2, 4 y 7) ----------
@@ -99,7 +163,7 @@ def test_400_datos_invalidos_sin_crear_nada(
     db_session: Session,
     payload: dict[str, str],
 ) -> None:
-    response = client.post(URL, json=payload)
+    response = client.post(URL, json=payload, headers=_driver_headers())
 
     assert response.status_code == 400
     assert response.json()["codigo"] == "DATOS_INVALIDOS"
@@ -110,7 +174,9 @@ def test_400_datos_invalidos_sin_crear_nada(
 
 def test_400_json_invalido(client: TestClient, fake_assignments: FakeAssignmentsClient) -> None:
     response = client.post(
-        URL, content=b'{"asignacion_id": ', headers={"Content-Type": "application/json"}
+        URL,
+        content=b'{"asignacion_id": ',
+        headers={**_driver_headers(), "Content-Type": "application/json"},
     )
 
     assert response.status_code == 400
@@ -122,7 +188,7 @@ def test_404_asignacion_no_encontrada(
 ) -> None:
     fake_assignments.estado = None
 
-    response = client.post(URL, json={"asignacion_id": "asig-x"})
+    response = client.post(URL, json={"asignacion_id": "asig-x"}, headers=_driver_headers())
 
     assert response.status_code == 404
     assert response.json()["codigo"] == "ASIGNACION_NO_ENCONTRADA"
@@ -133,16 +199,19 @@ def test_409_asignacion_no_pendiente(
 ) -> None:
     fake_assignments.estado = "CANCELADA"
 
-    response = client.post(URL, json={"asignacion_id": "asig-cancel"})
+    response = client.post(URL, json={"asignacion_id": "asig-cancel"}, headers=_driver_headers())
 
     assert response.status_code == 409
     assert response.json()["codigo"] == "ASIGNACION_NO_PENDIENTE"
 
 
 def test_409_ruta_duplicada(client: TestClient, fake_assignments: FakeAssignmentsClient) -> None:
-    assert client.post(URL, json={"asignacion_id": "asig-dup"}).status_code == 201
+    assert (
+        client.post(URL, json={"asignacion_id": "asig-dup"}, headers=_driver_headers()).status_code
+        == 201
+    )
 
-    response = client.post(URL, json={"asignacion_id": "asig-dup"})
+    response = client.post(URL, json={"asignacion_id": "asig-dup"}, headers=_driver_headers())
 
     assert response.status_code == 409
     assert response.json()["codigo"] == "RUTA_DUPLICADA"
@@ -153,8 +222,8 @@ def test_503_dependencia_no_disponible_sin_persistir(
 ) -> None:
     fake_assignments.error = CircuitBreakerOpenError("circuito abierto")
 
-    response = client.post(URL, json={"asignacion_id": "asig-down"})
+    response = client.post(URL, json={"asignacion_id": "asig-down"}, headers=_driver_headers())
 
     assert response.status_code == 503
     assert response.json()["codigo"] == "DEPENDENCIA_NO_DISPONIBLE"
-    assert db_session.execute(select(OutboxModel)).first() is None
+    assert db_session.execute(select(OutboxEventModel)).first() is None

@@ -13,7 +13,9 @@ from app.core.exceptions import (
     DuplicateEntityError,
     EntityNotFoundError,
     ExternalDependencyError,
+    ForbiddenError,
     InvalidStateTransitionError,
+    UnauthorizedError,
     ValidationError,
 )
 from app.core.logging import logger
@@ -35,6 +37,10 @@ def register_exception_handlers(app: FastAPI) -> None:
 
         if isinstance(exc, EntityNotFoundError):
             status_code = status.HTTP_404_NOT_FOUND
+        elif isinstance(exc, UnauthorizedError):
+            status_code = status.HTTP_401_UNAUTHORIZED
+        elif isinstance(exc, ForbiddenError):
+            status_code = status.HTTP_403_FORBIDDEN
         elif isinstance(exc, (DuplicateEntityError, InvalidStateTransitionError)):
             status_code = status.HTTP_409_CONFLICT
         elif isinstance(exc, ValidationError):

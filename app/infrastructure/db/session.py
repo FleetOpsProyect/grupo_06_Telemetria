@@ -1,19 +1,34 @@
 """Configuración de base de datos relacional y gestión de sesiones con SQLAlchemy."""
 
 from collections.abc import Generator
+from typing import Any
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import settings
 
-# Conexión relacional con pool de conexiones configurado
-engine = create_engine(
-    settings.database_url,
-    pool_pre_ping=True,
-    pool_size=settings.db_pool_size if "sqlite" not in settings.database_url else 5,
-    max_overflow=settings.db_max_overflow if "sqlite" not in settings.database_url else 10,
-)
+
+def normalize_database_url(url: str) -> str:
+    """Normaliza URLs `postgres://` al dialecto `postgresql://` requerido por SQLAlchemy 2.0."""
+    if url.startswith("postgres://"):
+        return "postgresql://" + url[len("postgres://") :]
+    return url
+
+
+_database_url = normalize_database_url(settings.database_url)
+_is_sqlite = "sqlite" in _database_url
+_engine_kwargs: dict[str, Any] = {
+    "pool_pre_ping": True,
+    "pool_size": 5 if _is_sqlite else settings.db_pool_size,
+    "max_overflow": 10 if _is_sqlite else settings.db_max_overflow,
+}
+if not _is_sqlite:
+    _engine_kwargs["pool_recycle"] = 300
+    _engine_kwargs["connect_args"] = {"connect_timeout": 5}
+
+# Conexión relacional con pool de conexiones configurado para PostgreSQL en EC2/local
+engine = create_engine(_database_url, **_engine_kwargs)
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

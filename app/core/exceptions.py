@@ -18,9 +18,6 @@ class AppError(Exception):
         self.details = details or []
 
 
-AppException = AppError
-
-
 class EntityNotFoundError(AppError):
     """Recurso o entidad no encontrada en la base de datos o servicio externo (HTTP 404)."""
 
@@ -86,4 +83,23 @@ class ValidationError(AppError):
         super().__init__(code=code, message=message, details=details)
 
 
-ValidationException = ValidationError
+class UnauthorizedError(AppError):
+    """Error de autenticación por token JWT ausente, inválido o expirado (HTTP 401)."""
+
+    def __init__(
+        self,
+        message: str = "Token de autorización ausente o inválido",
+        code: str = "NO_AUTENTICADO",
+    ) -> None:
+        super().__init__(code=code, message=message)
+
+
+class ForbiddenError(AppError):
+    """Error de autorización por rol insuficiente o acceso a recurso ajeno (HTTP 403)."""
+
+    def __init__(
+        self,
+        message: str = "No tiene permisos para acceder a este recurso",
+        code: str = "ACCESO_DENEGADO",
+    ) -> None:
+        super().__init__(code=code, message=message)

@@ -3,7 +3,6 @@
 import logging
 import sys
 from contextvars import ContextVar
-from typing import Any
 
 # ContextVar para propagar el correlation_id a través de llamadas asíncronas
 correlation_id_ctx: ContextVar[str] = ContextVar("correlation_id", default="system")
@@ -30,22 +29,13 @@ def setup_logging(debug: bool = False) -> logging.Logger:
     handler.setFormatter(formatter)
     handler.addFilter(CorrelationFilter())
 
-    logger = logging.getLogger("fleetops.telemetria")
-    logger.setLevel(log_level)
-    logger.handlers.clear()
-    logger.addHandler(handler)
-    logger.propagate = False
+    configured_logger = logging.getLogger("fleetops.telemetria")
+    configured_logger.setLevel(log_level)
+    configured_logger.handlers.clear()
+    configured_logger.addHandler(handler)
+    configured_logger.propagate = False
 
-    return logger
+    return configured_logger
 
 
 logger = setup_logging()
-
-
-def log_event(level: int, message: str, extra: dict[str, Any] | None = None) -> None:
-    """Helper para escribir logs estructurados con metadatos contextuales."""
-    if extra:
-        extra_str = " | ".join(f"{k}={v}" for k, v in extra.items())
-        logger.log(level, f"{message} [{extra_str}]")
-    else:
-        logger.log(level, message)

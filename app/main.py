@@ -12,6 +12,7 @@ from app.infrastructure.db.session import Base, SessionLocal, engine
 from app.infrastructure.messaging.workers import MessagingWorkers
 from app.presentation.api.health import router as health_router
 from app.presentation.api.v1.router import api_v1_router
+from app.presentation.api.v1.routes_interrupt_demo import router as interruption_demo_router
 from app.presentation.exception_handlers import register_exception_handlers
 from app.presentation.middleware import CorrelationIdMiddleware
 
@@ -73,13 +74,15 @@ def create_app() -> FastAPI:
     # Registrar manejadores globales de excepciones estandarizadas
     register_exception_handlers(app)
 
-    # Endpoints de salud (accesibles en /health y /api/v1/health)
+    # Endpoints oficiales en OpenAPI/Swagger (/health y /route/* según DAS v3 §10.2)
     app.include_router(health_router)
-    app.include_router(health_router, prefix=settings.api_v1_prefix)
-
-    # Endpoints del arquetipo v1 (accesibles con y sin prefijo)
-    app.include_router(api_v1_router, prefix=settings.api_v1_prefix)
     app.include_router(api_v1_router)
+    if settings.environment.lower() == "development" and settings.hu04_demo_enabled:
+        app.include_router(interruption_demo_router, prefix=settings.api_v1_prefix)
+
+    # Alias de compatibilidad bajo /api/v1 (oculto en Swagger para evitar duplicados visuales)
+    app.include_router(health_router, prefix=settings.api_v1_prefix, include_in_schema=False)
+    app.include_router(api_v1_router, prefix=settings.api_v1_prefix, include_in_schema=False)
 
     return app
 

@@ -69,7 +69,8 @@ def test_inicia_ruta_en_curso_con_datos_de_asignaciones(mocks: dict[str, MagicMo
     assert result.asignacion_id == ASIGNACION_ID
     assert (result.vehiculo_id, result.conductor_id) == ("veh-501", "cond-101")
     assert result.estado == "EN_CURSO"
-    assert result.coordenada_origen.latitud == CENTRO_OPERACIONES.latitud
+    assert result.origen_latitud == CENTRO_OPERACIONES.latitud
+    assert result.origen_longitud == CENTRO_OPERACIONES.longitud
     mocks["assignments"].get_assignment.assert_called_once_with(ASIGNACION_ID)
 
 
@@ -90,11 +91,14 @@ def test_evento_ruta_iniciada_tiene_sobre_estandar_y_datos(mocks: dict[str, Magi
     record: OutboxRecord = mocks["outbox_repo"].add.call_args.args[0]
     assert record.routing_key == ROUTE_STARTED_ROUTING_KEY
     assert record.tipo_evento == ROUTE_STARTED_EVENT
-    assert record.estado == "PENDIENTE"
+    assert record.estado == "PENDING"
+    assert record.route_id == result.id
     envelope = json.loads(record.payload_json)
     assert envelope["evento_id"] == record.evento_id
-    assert envelope["datos"]["ruta_id"] == result.id
-    assert envelope["datos"]["hora_inicio"] == result.hora_inicio
+    assert envelope["origen"] == "fleetops-telemetria"
+    assert envelope["event_type"] == "route_started_event"
+    assert envelope["payload"]["ruta_id"] == result.id
+    assert envelope["payload"]["hora_inicio"] == result.hora_inicio
 
 
 # ---------- Reglas de negocio (criterios 2 y 4) ----------

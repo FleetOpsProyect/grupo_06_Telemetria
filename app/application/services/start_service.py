@@ -1,32 +1,34 @@
 """Caso de uso HU-01: iniciar la ruta asociada a una asignación PENDIENTE."""
 
-import json
-from dataclasses import asdict
 from uuid import uuid4
 
 from app.application.dtos.route import RouteResponseDTO
 from app.application.dtos.route_start import RouteStartDTO
+from app.application.services.audit_helpers import record_audit, stage_outgoing_event
 from app.core.exceptions import (
     DatabaseUnavailableError,
     DuplicateEntityError,
     EntityNotFoundError,
+    ForbiddenError,
     InvalidStateTransitionError,
 )
-from app.core.logging import logger
+from app.core.logging import correlation_id_ctx, logger
 from app.domain.models.events import (
     ROUTE_STARTED_EVENT,
     ROUTE_STARTED_ROUTING_KEY,
-    EventEnvelope,
-    route_started_data,
+    route_started_event,
 )
 from app.domain.models.route import Route
 from app.domain.ports.external_services import IAssignmentsClient
 from app.domain.ports.repositories import (
+    IAuditLogRepository,
+    IEventLogRepository,
     IOutboxRepository,
     IRouteRepository,
     IUnitOfWork,
-    OutboxRecord,
 )
+
+_OPERATION = "POST /route/start"
 
 
 def _duplicate_route_message(asignacion_id: str) -> str:
@@ -35,11 +37,11 @@ def _duplicate_route_message(asignacion_id: str) -> str:
 
 class StartRouteService:
     """
-    Orquesta el inicio de ruta.
+    Orquesta el inicio de ruta (HU-01).
 
     1. Unicidad local: una asignación tiene una sola ruta (409 RUTA_DUPLICADA).
     2. Validación síncrona con Asignaciones (404 / 409 ASIGNACION_NO_PENDIENTE / 503).
-    3. Guarda la ruta EN_CURSO y RutaIniciadaEvent en outbox_eventos en la MISMA transacción.
+    3. Guarda `routes`, `outbox_events`, `events` (OUTGOING) y `logs` en la misma transacción.
     """
 
     def __init__(
@@ -48,34 +50,72 @@ class StartRouteService:
         outbox_repo: IOutboxRepository,
         assignments_client: IAssignmentsClient,
         unit_of_work: IUnitOfWork,
+        event_log_repo: IEventLogRepository | None = None,
+        audit_log_repo: IAuditLogRepository | None = None,
     ) -> None:
         self.route_repo = route_repo
         self.outbox_repo = outbox_repo
         self.assignments_client = assignments_client
         self.unit_of_work = unit_of_work
+        self.event_log_repo = event_log_repo
+        self.audit_log_repo = audit_log_repo
 
-    def start_route(self, dto: RouteStartDTO) -> RouteResponseDTO:
+    def start_route(self, dto: RouteStartDTO, conductor_id: str | None = None) -> RouteResponseDTO:
         asignacion_id = dto.asignacion_id
         logger.info(f"Solicitud de inicio de ruta; asignacion_id={asignacion_id}")
 
         try:
-            if self.route_repo.get_by_asignacion_id(asignacion_id) is not None:
-                raise DuplicateEntityError(_duplicate_route_message(asignacion_id))
+            existing = self.route_repo.get_by_asignacion_id(asignacion_id)
+            if existing is not None:
+                msg = _duplicate_route_message(asignacion_id)
+                record_audit(
+                    self.audit_log_repo,
+                    level="WARN",
+                    operation=_OPERATION,
+                    code="RUTA_DUPLICADA",
+                    message=msg,
+                    route_id=existing.id,
+                    context={"asignacion_id": asignacion_id},
+                )
+                raise DuplicateEntityError(msg)
 
             assignment = self.assignments_client.get_assignment(asignacion_id)
             if assignment is None:
-                raise EntityNotFoundError(
-                    f"No existe una asignación con id {asignacion_id}",
+                msg = f"No existe una asignación con id {asignacion_id}"
+                record_audit(
+                    self.audit_log_repo,
+                    level="WARN",
+                    operation=_OPERATION,
                     code="ASIGNACION_NO_ENCONTRADA",
+                    message=msg,
+                    context={"asignacion_id": asignacion_id},
                 )
+                raise EntityNotFoundError(msg, code="ASIGNACION_NO_ENCONTRADA")
+            if conductor_id is not None and assignment.conductor_id != conductor_id:
+                msg = "No tiene permisos para iniciar la ruta de otro conductor"
+                record_audit(
+                    self.audit_log_repo,
+                    level="WARN",
+                    operation=_OPERATION,
+                    code="ACCESO_DENEGADO",
+                    message=msg,
+                    context={"asignacion_id": asignacion_id, "requester_driver_id": conductor_id},
+                )
+                raise ForbiddenError(msg, code="ACCESO_DENEGADO")
             if assignment.estado != "PENDIENTE":
                 logger.info(
                     f"Asignación {asignacion_id} en estado {assignment.estado}; no se inicia ruta"
                 )
-                raise InvalidStateTransitionError(
-                    "La asignación no se encuentra en estado PENDIENTE para iniciar ruta",
+                msg = "La asignación no se encuentra en estado PENDIENTE para iniciar ruta"
+                record_audit(
+                    self.audit_log_repo,
+                    level="WARN",
+                    operation=_OPERATION,
                     code="ASIGNACION_NO_PENDIENTE",
+                    message=msg,
+                    context={"asignacion_id": asignacion_id, "estado": assignment.estado},
                 )
+                raise InvalidStateTransitionError(msg, code="ASIGNACION_NO_PENDIENTE")
 
             route = Route.start_new(
                 id=str(uuid4()),
@@ -92,23 +132,29 @@ class StartRouteService:
         return RouteResponseDTO.from_domain(route)
 
     def _persist_with_event(self, route: Route) -> None:
-        """Transactional Outbox: la ruta y su evento se confirman juntos o no se confirma nada."""
-        envelope = EventEnvelope.create(
-            tipo_evento=ROUTE_STARTED_EVENT, datos=route_started_data(route)
-        )
-        record = OutboxRecord(
-            id=str(uuid4()),
-            evento_id=envelope.evento_id,
-            tipo_evento=envelope.tipo_evento,
-            routing_key=ROUTE_STARTED_ROUTING_KEY,
-            payload_json=json.dumps(asdict(envelope), ensure_ascii=False),
-        )
+        """Transactional Outbox: ruta, outbox_events, events y logs se confirman juntos."""
+        event = route_started_event(route, correlation_id=correlation_id_ctx.get())
         try:
             self.route_repo.add(route)
-            self.outbox_repo.add(record)
+            stage_outgoing_event(
+                outbox_repo=self.outbox_repo,
+                event_log_repo=self.event_log_repo,
+                audit_log_repo=self.audit_log_repo,
+                route=route,
+                event=event,
+                event_type=ROUTE_STARTED_EVENT,
+                routing_key=ROUTE_STARTED_ROUTING_KEY,
+                operation=_OPERATION,
+                audit_code="ROUTE_STARTED",
+                audit_message=f"Ruta {route.id} iniciada para asignación {route.asignacion_id}",
+                audit_context={
+                    "asignacion_id": route.asignacion_id,
+                    "vehiculo_id": route.vehiculo_id,
+                    "conductor_id": route.conductor_id,
+                },
+            )
             self.unit_of_work.commit()
         except DuplicateEntityError as e:
-            # Carrera: otra petición con la misma asignación confirmó primero (UNIQUE en BD).
             self.unit_of_work.rollback()
             logger.warning(f"Inicio concurrente rechazado para asignación {route.asignacion_id}")
             raise DuplicateEntityError(_duplicate_route_message(route.asignacion_id)) from e

@@ -1,98 +1,140 @@
-"""Modelos ORM de SQLAlchemy que mapean las tablas físicas de la base de datos."""
+"""Modelos ORM de SQLAlchemy alineados exactamente con el diagrama relacional (5 tablas)."""
 
 from datetime import UTC, datetime
+from typing import Any
 
-from sqlalchemy import DateTime, Index, Integer, Numeric, String, Text
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.types import BigInteger, Float
 
 from app.infrastructure.db.session import Base
 
+# Tipos nativos en PostgreSQL (uuid / jsonb) con fallback compatible en SQLite para tests
+UUIDType = PG_UUID(as_uuid=False).with_variant(String(64), "sqlite")
+JSONBType = JSON().with_variant(JSONB, "postgresql")
+
 
 class RouteModel(Base):
-    """Mapeo a la tabla física 'rutas' con índices compuestos de alto rendimiento."""
+    """Tabla `routes`: historial inmutable de recorridos de la flota."""
 
-    __tablename__ = "rutas"
+    __tablename__ = "routes"
 
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    asignacion_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
-    vehiculo_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    conductor_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    estado: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
-    hora_inicio: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    hora_fin: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    latitud_origen: Mapped[float] = mapped_column(
-        Numeric(10, 6, asdecimal=False), nullable=False, default=-3.4516
+    id: Mapped[str] = mapped_column(UUIDType, primary_key=True)
+    assignment_id: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    vehicle_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    driver_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    origin_latitude: Mapped[float] = mapped_column(
+        Numeric(9, 6, asdecimal=False), nullable=False, default=3.451600
     )
-    longitud_origen: Mapped[float] = mapped_column(
-        Numeric(10, 6, asdecimal=False), nullable=False, default=-76.5320
+    origin_longitude: Mapped[float] = mapped_column(
+        Numeric(9, 6, asdecimal=False), nullable=False, default=-76.532000
     )
-    # HU-03: datos del cierre (nulos mientras la ruta está EN_CURSO)
-    latitud_destino: Mapped[float | None] = mapped_column(
-        Numeric(10, 6, asdecimal=False), nullable=True
+    destination_latitude: Mapped[float | None] = mapped_column(
+        Numeric(9, 6, asdecimal=False), nullable=True
     )
-    longitud_destino: Mapped[float | None] = mapped_column(
-        Numeric(10, 6, asdecimal=False), nullable=True
+    destination_longitude: Mapped[float | None] = mapped_column(
+        Numeric(9, 6, asdecimal=False), nullable=True
     )
-    distancia_recorrida_km: Mapped[float | None] = mapped_column(
-        Numeric(10, 2, asdecimal=False), nullable=True
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        default=lambda: datetime.now(UTC),
-        onupdate=lambda: datetime.now(UTC),
+    distance_traveled_km: Mapped[float | None] = mapped_column(
+        Numeric(12, 2, asdecimal=False), nullable=True
     )
 
     __table_args__ = (
-        Index("idx_rutas_estado_hora_inicio", "estado", "hora_inicio"),
-        Index("idx_rutas_asignacion_estado", "asignacion_id", "estado"),
-        Index("idx_rutas_vehiculo_fecha", "vehiculo_id", "hora_inicio"),
+        Index("idx_routes_status_started_at", "status", "started_at"),
+        Index("idx_routes_assignment_status", "assignment_id", "status"),
+        Index("idx_routes_vehicle_started_at", "vehicle_id", "started_at"),
+        Index("idx_routes_driver_started_at", "driver_id", "started_at"),
     )
 
 
-class OutboxModel(Base):
-    """Mapeo a la tabla 'outbox_eventos' para el patrón Transactional Outbox."""
+class OutboxEventModel(Base):
+    """Tabla `outbox_events`: patrón Transactional Outbox para publicación en AWS SNS."""
 
-    __tablename__ = "outbox_eventos"
+    __tablename__ = "outbox_events"
 
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    evento_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    tipo_evento: Mapped[str] = mapped_column(String(64), nullable=False)
-    routing_key: Mapped[str] = mapped_column(String(100), nullable=False)
-    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
-    estado: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDIENTE")
-    intentos: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    event_id: Mapped[str] = mapped_column(UUIDType, primary_key=True)
+    route_id: Mapped[str | None] = mapped_column(
+        UUIDType, ForeignKey("routes.id"), nullable=True, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    routing_key: Mapped[str] = mapped_column(String(150), nullable=False)
+    message: Mapped[dict[str, Any]] = mapped_column(JSONBType, nullable=False)
+    publication_status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
-    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    __table_args__ = (Index("idx_outbox_estado", "estado", "created_at"),)
+    __table_args__ = (Index("idx_outbox_publication_status", "publication_status", "created_at"),)
 
 
 class ProcessedEventModel(Base):
-    """Mapeo a la tabla 'eventos_procesados' para deduplicación idempotente."""
+    """Tabla `processed_events`: deduplicación idempotente (Idempotent Consumer)."""
 
-    __tablename__ = "eventos_procesados"
+    __tablename__ = "processed_events"
 
-    evento_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    tipo_evento: Mapped[str] = mapped_column(String(64), nullable=False)
-    procesado_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    event_id: Mapped[str] = mapped_column(UUIDType, primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    processed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
 
 
-class TravelPlanModel(Base):
-    """Plan recibido por evento, independiente de cuándo se crea la ruta."""
+class EventModel(Base):
+    """Tabla `events`: bitácora auditable de eventos entrantes (INCOMING) y salientes (OUTGOING)."""
 
-    __tablename__ = "planes_viaje"
+    __tablename__ = "events"
 
-    asignacion_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    latitud_origen: Mapped[float] = mapped_column(Float)
-    longitud_origen: Mapped[float] = mapped_column(Float)
-    latitud_destino: Mapped[float] = mapped_column(Float)
-    longitud_destino: Mapped[float] = mapped_column(Float)
-    duracion_estimada_segundos: Mapped[int] = mapped_column(BigInteger)
+    event_id: Mapped[str] = mapped_column(UUIDType, primary_key=True)
+    route_id: Mapped[str | None] = mapped_column(
+        UUIDType, ForeignKey("routes.id"), nullable=True, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    version: Mapped[str] = mapped_column(String(20), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source: Mapped[str] = mapped_column(String(100), nullable=False)
+    correlation_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    direction: Mapped[str] = mapped_column(String(10), nullable=False)
+    data: Mapped[dict[str, Any]] = mapped_column(JSONBType, nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+
+
+class LogModel(Base):
+    """Tabla `logs`: auditoría estructurada de operaciones, resultados y errores del servicio."""
+
+    __tablename__ = "logs"
+
+    id: Mapped[str] = mapped_column(UUIDType, primary_key=True)
+    route_id: Mapped[str | None] = mapped_column(
+        UUIDType, ForeignKey("routes.id"), nullable=True, index=True
+    )
+    logged_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+    level: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
+    operation: Mapped[str] = mapped_column(String(100), nullable=False)
+    code: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    correlation_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    event_id: Mapped[str | None] = mapped_column(UUIDType, nullable=True)
+    context: Mapped[dict[str, Any] | None] = mapped_column(JSONBType, nullable=True)
+
+
+# Alias semántico para compatibilidad interna de nombres ORM
+OutboxModel = OutboxEventModel

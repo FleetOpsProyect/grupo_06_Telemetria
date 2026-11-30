@@ -8,8 +8,20 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+import app.main as app_main
+from app.core.config import settings
 from app.infrastructure.db.session import Base, get_db
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def isolate_test_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Aísla las pruebas del archivo .env local (EC2/producción) para ejecución determinista."""
+    monkeypatch.setattr(settings, "environment", "development")
+    monkeypatch.setattr(settings, "debug", True)
+    monkeypatch.setattr(settings, "messaging_workers_enabled", False)
+    monkeypatch.setattr(app_main, "engine", ENGINE)
+
 
 # Motor SQLite en memoria para tests ultra-rápidos sin necesidad de Docker
 ENGINE = create_engine(

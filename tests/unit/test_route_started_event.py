@@ -1,13 +1,13 @@
-"""Tests del contenido de RutaIniciadaEvent (HU-01, criterio 6)"""
+"""Tests del contrato route_started_event (HU-01, criterio 6, DAS v3 §3.5)."""
 
 import json
-from dataclasses import asdict
 
 from app.domain.models.events import (
+    EVENT_SOURCE,
     ROUTE_STARTED_EVENT,
     ROUTE_STARTED_ROUTING_KEY,
-    EventEnvelope,
     route_started_data,
+    route_started_event,
 )
 from app.domain.models.route import Coordinate, Route
 
@@ -23,9 +23,8 @@ def _route() -> Route:
     )
 
 
-def test_datos_contienen_ids_estado_y_origen() -> None:
+def test_route_started_data_contiene_campos_esperados() -> None:
     route = _route()
-
     datos = route_started_data(route)
 
     assert datos["ruta_id"] == "r1"
@@ -37,18 +36,16 @@ def test_datos_contienen_ids_estado_y_origen() -> None:
     assert datos["coordenada_origen"] == {"latitud": 3.4516, "longitud": -76.5320}
 
 
-def test_sobre_estandar_se_puede_serializar_a_json() -> None:
-    envelope = EventEnvelope.create(
-        tipo_evento=ROUTE_STARTED_EVENT, datos=route_started_data(_route())
-    )
+def test_sobre_estandar_route_started_event_cumple_contrato_das_y_catalogo() -> None:
+    route = _route()
+    envelope = route_started_event(route)
+    payload = json.loads(json.dumps(envelope))
 
-    payload_json = json.dumps(asdict(envelope))
-
-    payload = json.loads(payload_json)
-
-    assert payload["tipo_evento"] == "RutaIniciadaEvent"
-    assert payload["origen"] == "telemetria"
+    assert payload["event_type"] == payload["tipo_evento"] == ROUTE_STARTED_EVENT
+    assert payload["source"] == "telemetry"
+    assert payload["origen"] == EVENT_SOURCE == "fleetops-telemetria"
     assert payload["version"] == "1.0"
-    assert payload["evento_id"]
-    assert payload["datos"]["ruta_id"] == "r1"
+    assert payload["event_id"] == payload["evento_id"]
+    assert payload["timestamp"]
+    assert payload["data"]["route_id"] == payload["payload"]["ruta_id"] == "r1"
     assert ROUTE_STARTED_ROUTING_KEY == "telemetria.ruta.iniciada"

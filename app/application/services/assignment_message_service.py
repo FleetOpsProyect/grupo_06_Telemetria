@@ -1,23 +1,27 @@
-"""Procesa el plan y la interrupción sin depender de AWS ni de SQLAlchemy."""
+"""Cierra la ruta tras un incidente grave actualizando las 5 tablas (HU-04)."""
 
 import json
+import random
 from collections.abc import Callable
-from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Protocol
-from uuid import uuid4
 
-from app.application.dtos.assignment_interrupted import AssignmentInterruptedEventDTO
-from app.application.dtos.travel_plan import TravelPlanEventDTO
-from app.core.logging import logger
-from app.domain.models.events import EventEnvelope
-from app.domain.models.route import Route, RouteStatus
-from app.domain.models.travel_plan import Coordinate, TravelPlan
-from app.domain.ports.repositories import OutboxRecord
+from app.application.dtos.incident_reported import SevereIncidentReportedEventDTO
+from app.core.logging import correlation_id_ctx, logger
+from app.domain.models.events import (
+    EVENT_SOURCE,
+    EVENT_VERSION,
+    ROUTE_COMPLETED_EVENT,
+    ROUTE_COMPLETED_ROUTING_KEY,
+    route_completed_event,
+)
+from app.domain.models.route import Route, ensure_utc
+from app.domain.models.travel_plan import TravelPlan
+from app.domain.models.trip_simulation import haversine_km, random_destination
+from app.domain.ports.repositories import AuditLogRecord, EventLogRecord, OutboxRecord
 
-
-class TravelPlanNotAvailableError(Exception):
-    """El consumidor puede reintentar cuando llegue el plan de viaje."""
+SIMULATION_SPEED_KMH = 40.0
+_CONSUMER_OP = "SQS q.telemetria"
 
 
 class AssignmentMessageStore(Protocol):
@@ -25,77 +29,127 @@ class AssignmentMessageStore(Protocol):
 
     def claim_event(self, event_id: str, kind: str) -> bool: ...
 
-    def save_plan(self, assignment_id: str, plan: TravelPlan) -> None: ...
-
     def get_plan(self, assignment_id: str) -> TravelPlan | None: ...
 
     def get_active_route(self, assignment_id: str) -> Route | None: ...
 
-    def close_active_route(self, route_id: str, finished_at: datetime) -> bool: ...
+    def close_active_route(self, route: Route) -> bool: ...
 
     def add_outbox(self, record: OutboxRecord) -> None: ...
 
+    def add_event_log(self, record: EventLogRecord) -> None: ...
 
-def utc(value: datetime) -> datetime:
-    # SQLite quita tzinfo al recuperar DateTime; los timestamps almacenados son UTC.
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    def add_audit_log(self, record: AuditLogRecord) -> None: ...
 
 
-def process_assignment_event(
-    event: TravelPlanEventDTO | AssignmentInterruptedEventDTO,
+def simulated_plan(route: Route) -> TravelPlan:
+    """Fallback sin GPS: reproduce el mismo trayecto para una misma ruta."""
+    destination = random_destination(route.origen, random.Random(route.id))
+    distance = haversine_km(route.origen, destination)
+    duration = max(1, round(distance * 3600 / SIMULATION_SPEED_KMH))
+    return TravelPlan(
+        origin=route.origen,
+        destination=destination,
+        duration_seconds=duration,
+    )
+
+
+def process_incident_event(
+    event: SevereIncidentReportedEventDTO,
     store: AssignmentMessageStore,
     clock: Callable[[], datetime],
 ) -> None:
-    if not store.claim_event(str(event.evento_id), event.tipo_evento):
-        return
+    """Procesa un incidente grave cerrando la ruta activa y actualizando las 5 tablas."""
+    incoming_id = str(event.event_id)
+    assignment_id = event.data.assignment_id
+    corr_id = event.correlation_id or correlation_id_ctx.get() or incoming_id
 
-    assignment_id = event.datos.asignacion_id
-    if isinstance(event, TravelPlanEventDTO):
-        data = event.datos
-        store.save_plan(
-            assignment_id,
-            TravelPlan(
-                origin=Coordinate(data.coordenada_origen.latitud, data.coordenada_origen.longitud),
-                destination=Coordinate(
-                    data.coordenada_destino.latitud, data.coordenada_destino.longitud
-                ),
-                duration_seconds=data.duracion_estimada_segundos,
-            ),
-        )
+    if not store.claim_event(incoming_id, event.event_type):
         return
 
     route = store.get_active_route(assignment_id)
+    store.add_event_log(
+        EventLogRecord(
+            event_id=incoming_id,
+            route_id=route.id if route is not None else None,
+            event_type=event.event_type,
+            version=EVENT_VERSION,
+            occurred_at=ensure_utc(event.occurred_at),
+            source=event.source,
+            correlation_id=corr_id,
+            direction="INCOMING",
+            data=event.data.model_dump(mode="json"),
+        )
+    )
+
     if route is None:
         logger.info("No había ruta activa por cerrar; asignacion_id=%s", assignment_id)
+        store.add_audit_log(
+            AuditLogRecord(
+                level="INFO",
+                operation=_CONSUMER_OP,
+                code="NO_ACTIVE_ROUTE",
+                message=f"No había ruta activa por cerrar para asignación {assignment_id}",
+                correlation_id=corr_id,
+                event_id=incoming_id,
+                context={"asignacion_id": assignment_id},
+            )
+        )
         return
 
-    plan = store.get_plan(assignment_id)
-    if plan is None:
-        raise TravelPlanNotAvailableError(f"Plan de viaje pendiente: {assignment_id}")
+    plan = store.get_plan(assignment_id) or simulated_plan(route)
 
-    started_at = utc(route.hora_inicio)
-    finished_at = max(started_at, utc(clock()))
-    distance = plan.distance_at((finished_at - started_at).total_seconds())
-    if not store.close_active_route(route.id, finished_at):
+    started_at = ensure_utc(route.hora_inicio)
+    finished_at = max(started_at, ensure_utc(clock()))
+    elapsed = (finished_at - started_at).total_seconds()
+    position = plan.position_at(elapsed)
+    distance = round(plan.distance_at(elapsed), 2)
+
+    route.hora_inicio = started_at
+    route.interrupt(hora_fin=finished_at, destino=position, distancia_km=distance)
+    if not store.close_active_route(route):
         return
 
-    envelope = EventEnvelope.create(
-        tipo_evento="RutaFinalizadaEvent",
-        datos={
-            "asignacion_id": assignment_id,
-            "vehiculo_id": route.vehiculo_id,
-            "distancia_recorrida_km": round(distance, 2),
-            "estado_ruta": RouteStatus.INTERRUMPIDA.value,
-            "hora_inicio": started_at.isoformat(),
-            "hora_fin": finished_at.isoformat(),
-        },
-    )
+    outgoing = route_completed_event(route, correlation_id=corr_id)
+    outgoing_id = str(outgoing["evento_id"])
+    outgoing_payload = outgoing["payload"]
+    outgoing_data = outgoing_payload if isinstance(outgoing_payload, dict) else {}
+
     store.add_outbox(
         OutboxRecord(
-            id=str(uuid4()),
-            evento_id=envelope.evento_id,
-            tipo_evento=envelope.tipo_evento,
-            routing_key="telemetria.ruta.finalizada",
-            payload_json=json.dumps(asdict(envelope)),
+            evento_id=outgoing_id,
+            route_id=route.id,
+            tipo_evento=ROUTE_COMPLETED_EVENT,
+            routing_key=ROUTE_COMPLETED_ROUTING_KEY,
+            payload_json=json.dumps(outgoing, ensure_ascii=False),
+        )
+    )
+    store.add_event_log(
+        EventLogRecord(
+            event_id=outgoing_id,
+            route_id=route.id,
+            event_type=ROUTE_COMPLETED_EVENT,
+            version=EVENT_VERSION,
+            occurred_at=finished_at,
+            source=EVENT_SOURCE,
+            correlation_id=corr_id,
+            direction="OUTGOING",
+            data=outgoing_data,
+        )
+    )
+    store.add_audit_log(
+        AuditLogRecord(
+            level="INFO",
+            operation=_CONSUMER_OP,
+            code="ROUTE_INTERRUPTED",
+            message=f"Ruta {route.id} interrumpida por incidente; distancia={distance} km",
+            route_id=route.id,
+            correlation_id=corr_id,
+            event_id=outgoing_id,
+            context={
+                "asignacion_id": assignment_id,
+                "incoming_event_id": incoming_id,
+                "distancia_recorrida_km": distance,
+            },
         )
     )
