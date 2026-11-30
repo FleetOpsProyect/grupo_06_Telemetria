@@ -4,6 +4,7 @@ import json
 import time
 from collections.abc import Generator
 from typing import Any
+from unittest.mock import Mock, call
 
 import boto3
 import pytest
@@ -12,6 +13,7 @@ from moto import mock_aws
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
+from app.core.exceptions import DatabaseUnavailableError
 from app.domain.models.route import Route, RouteStatus
 from app.infrastructure.messaging import workers as workers_module
 from app.infrastructure.messaging.connection import reset_messaging_health_cache
@@ -27,14 +29,12 @@ from app.infrastructure.messaging.workers import MessagingWorkers
 from app.infrastructure.repositories.outbox_repository import SqlAlchemyOutboxRepository
 from app.infrastructure.repositories.route_repository import SqlAlchemyRouteRepository
 from app.main import app
-from tests.integration.test_assignment_message_flow import START, message, plan_message
+from tests.integration.test_assignment_message_flow import (
+    START,
+    catalog_interruption,
+)
 
 REGION = "us-east-2"
-ENTRADA = [
-    "PlanViajeAsignacionEvent",
-    "AsignacionInterrumpidaEvent",
-    "severe_incident_reported_event",
-]
 
 
 @pytest.fixture
@@ -50,7 +50,8 @@ def aws(monkeypatch: pytest.MonkeyPatch) -> Generator[dict[str, Any], None, None
     with mock_aws():
         sns = boto3.client("sns", region_name=REGION)
         sqs = boto3.client("sqs", region_name=REGION)
-        topic_arn = sns.create_topic(Name="fleetops-eventos")["TopicArn"]
+        topic_arn = sns.create_topic(Name="fleetops-telemetria_events")["TopicArn"]
+        incident_topic = sns.create_topic(Name="fleetops_incident_events")["TopicArn"]
 
         dlq_url = sqs.create_queue(QueueName="telemetria-eventos-dlq")["QueueUrl"]
         dlq_arn = sqs.get_queue_attributes(QueueUrl=dlq_url, AttributeNames=["QueueArn"])[
@@ -66,23 +67,30 @@ def aws(monkeypatch: pytest.MonkeyPatch) -> Generator[dict[str, Any], None, None
         )["QueueUrl"]
         vehiculos_url = sqs.create_queue(QueueName="vehiculos-eventos")["QueueUrl"]
 
-        def subscribe(url: str, tipos: list[str]) -> None:
-            arn = sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["QueueArn"])["Attributes"][
-                "QueueArn"
-            ]
-            sns.subscribe(
-                TopicArn=topic_arn,
-                Protocol="sqs",
-                Endpoint=arn,
-                Attributes={"FilterPolicy": json.dumps({"tipo_evento": tipos})},
-            )
-
-        subscribe(queue_url, ENTRADA)
-        subscribe(vehiculos_url, ["route_completed_event"])
+        sns.subscribe(
+            TopicArn=incident_topic,
+            Protocol="sqs",
+            Endpoint=sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=["QueueArn"])[
+                "Attributes"
+            ]["QueueArn"],
+            Attributes={
+                "FilterPolicy": '{"event_type":["severe_incident_reported_event"]}',
+                "RawMessageDelivery": "true",
+            },
+        )
+        sns.subscribe(
+            TopicArn=topic_arn,
+            Protocol="sqs",
+            Endpoint=sqs.get_queue_attributes(QueueUrl=vehiculos_url, AttributeNames=["QueueArn"])[
+                "Attributes"
+            ]["QueueArn"],
+            Attributes={"FilterPolicy": '{"event_type":["route_completed_event"]}'},
+        )
 
         monkeypatch.setattr(settings, "aws_region", REGION)
         monkeypatch.setattr(settings, "sns_topic_arn", topic_arn)
         monkeypatch.setattr(settings, "sqs_queue_url", queue_url)
+        monkeypatch.setattr(settings, "sqs_dlq_url", dlq_url)
         # Los hilos de fondo no se arrancan en pruebas; aquí se llaman a mano
         monkeypatch.setattr(settings, "messaging_workers_enabled", False)
         reset_messaging_health_cache()
@@ -90,19 +98,21 @@ def aws(monkeypatch: pytest.MonkeyPatch) -> Generator[dict[str, Any], None, None
             "sns": sns,
             "sqs": sqs,
             "topic_arn": topic_arn,
+            "incident_topic": incident_topic,
             "queue_url": queue_url,
             "vehiculos_url": vehiculos_url,
+            "dlq_url": dlq_url,
         }
     reset_messaging_health_cache()
 
 
-def publish_as_asignaciones(aws: dict[str, Any], body: bytes) -> None:
-    """Simula al MS de Asignaciones publicando en el tópico con su atributo de filtro."""
-    tipo = json.loads(body)["tipo_evento"]
+def publish_as_incidentes(aws: dict[str, Any], body: bytes) -> None:
+    """Simula una publicación de G5 con el mismo atributo SNS."""
+    tipo = json.loads(body)["event_type"]
     aws["sns"].publish(
-        TopicArn=aws["topic_arn"],
+        TopicArn=aws["incident_topic"],
         Message=body.decode(),
-        MessageAttributes={"tipo_evento": {"DataType": "String", "StringValue": tipo}},
+        MessageAttributes={"event_type": {"DataType": "String", "StringValue": tipo}},
     )
 
 
@@ -118,43 +128,43 @@ def test_flujo_completo_sqs_a_outbox_a_sns(aws: dict[str, Any], db_session: Sess
     factory = sessionmaker(bind=db_session.get_bind())
     consumer = SqsAssignmentConsumer(factory)
 
-    publish_as_asignaciones(aws, plan_message())
-    assert consumer.poll_once(wait_time_seconds=0) == 1
-
     with Session(bind=db_session.get_bind()) as seed:
         SqlAlchemyRouteRepository(seed).add(
             Route("ruta-1", "asig-8472", "veh-1", "cond-1", hora_inicio=START)
         )
         seed.commit()
-    publish_as_asignaciones(aws, message("AsignacionInterrumpidaEvent", incidente_id="inc-1"))
+    publish_as_incidentes(aws, catalog_interruption("minor_incident_reported_event"))
+    publish_as_incidentes(aws, catalog_interruption("interrupted_assignment_event"))
+    assert consumer.poll_once(wait_time_seconds=0) == 0
+    publish_as_incidentes(aws, catalog_interruption())
     assert consumer.poll_once(wait_time_seconds=0) == 1
 
     route = SqlAlchemyRouteRepository(db_session).get_by_id("ruta-1")
     assert route is not None and route.estado == RouteStatus.INTERRUMPIDA
 
-    # El worker del outbox publica route_completed_event en SNS
+    # El worker publica una sola notificación de cierre.
     sent = dispatch_pending_outbox_events(
         SqlAlchemyOutboxRepository(db_session), SnsEventPublisher()
     )
     assert sent == 1
 
-    # Solo la cola suscrita a route_completed_event lo recibe (filtro por tipo_evento)
+    # Solo la cola suscrita a route_completed_event recibe la salida.
     received = aws["sqs"].receive_message(QueueUrl=aws["vehiculos_url"], WaitTimeSeconds=0)
     body = json.loads(unwrap_sns_envelope(received["Messages"][0]["Body"]))
-    assert body["tipo_evento"] == "route_completed_event"
+    assert body["tipo_evento"] == body["event_type"] == "route_completed_event"
+    assert body["data"]["route_status"] == "INTERRUPTED"
     own = aws["sqs"].receive_message(QueueUrl=aws["queue_url"], WaitTimeSeconds=0)
     assert "Messages" not in own
 
 
 def test_mensaje_que_falla_no_se_borra(aws: dict[str, Any], db_session: Session) -> None:
-    consumer = SqsAssignmentConsumer(sessionmaker(bind=db_session.get_bind()), client=aws["sqs"])
-    # Interrupción con ruta activa y sin plan: error recuperable, debe quedar en la cola
-    with Session(bind=db_session.get_bind()) as seed:
-        SqlAlchemyRouteRepository(seed).add(
-            Route("ruta-2", "asig-8472", "veh-1", "cond-1", hora_inicio=START)
-        )
-        seed.commit()
-    publish_as_asignaciones(aws, message("AsignacionInterrumpidaEvent"))
+    def fail(factory: Any, body: str) -> None:
+        raise RuntimeError("fallo inesperado")
+
+    consumer = SqsAssignmentConsumer(
+        sessionmaker(bind=db_session.get_bind()), client=aws["sqs"], handler=fail
+    )
+    publish_as_incidentes(aws, catalog_interruption())
     assert consumer.poll_once(wait_time_seconds=0) == 0
 
     attrs = aws["sqs"].get_queue_attributes(
@@ -165,6 +175,54 @@ def test_mensaje_que_falla_no_se_borra(aws: dict[str, Any], db_session: Session)
         attrs["ApproximateNumberOfMessagesNotVisible"]
     )
     assert pending == 1
+
+
+def test_invalid_message_moves_directly_to_dlq(aws: dict[str, Any], db_session: Session) -> None:
+    sqs = aws["sqs"]
+    sqs.send_message(QueueUrl=aws["queue_url"], MessageBody="no-json")
+    consumer = SqsAssignmentConsumer(sessionmaker(bind=db_session.get_bind()), client=sqs)
+    assert consumer.poll_once(wait_time_seconds=0) == 0
+    assert "Messages" not in sqs.receive_message(QueueUrl=aws["queue_url"], WaitTimeSeconds=0)
+    failed = sqs.receive_message(QueueUrl=aws["dlq_url"], WaitTimeSeconds=0)
+    assert failed["Messages"][0]["Body"] == "no-json"
+
+
+def test_db_failure_retries_three_times_then_moves_to_dlq() -> None:
+    sqs = Mock()
+    handler = Mock(side_effect=DatabaseUnavailableError())
+    consumer = SqsAssignmentConsumer(
+        sessionmaker(), client=sqs, handler=handler, queue_url="source", dlq_url="dlq"
+    )
+    last_message = {
+        "Body": catalog_interruption().decode(),
+        "ReceiptHandle": "receipt",
+    }
+    sqs.receive_message.side_effect = [
+        {"Messages": [{**last_message, "Attributes": {"ApproximateReceiveCount": str(n)}}]}
+        for n in range(1, 5)
+    ]
+    for _ in range(4):
+        assert consumer.poll_once(wait_time_seconds=0) == 0
+
+    assert handler.call_count == 4
+    assert sqs.change_message_visibility.call_args_list == [
+        call(QueueUrl="source", ReceiptHandle="receipt", VisibilityTimeout=delay)
+        for delay in (2, 4, 8)
+    ]
+    assert sqs.mock_calls[-2:] == [
+        call.send_message(QueueUrl="dlq", MessageBody=last_message["Body"], MessageAttributes={}),
+        call.delete_message(QueueUrl="source", ReceiptHandle="receipt"),
+    ]
+
+
+def test_failed_dlq_write_does_not_ack_source_message() -> None:
+    sqs = Mock()
+    sqs.receive_message.return_value = {"Messages": [{"Body": "?", "ReceiptHandle": "receipt"}]}
+    sqs.send_message.side_effect = RuntimeError("DLQ no disponible")
+    consumer = SqsAssignmentConsumer(sessionmaker(), client=sqs, queue_url="source", dlq_url="dlq")
+    with pytest.raises(RuntimeError, match="DLQ no disponible"):
+        consumer.poll_once(wait_time_seconds=0)
+    sqs.delete_message.assert_not_called()
 
 
 def test_publisher_sin_topico_deja_evento_pendiente(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -217,9 +275,7 @@ def test_workers_consumen_cola_y_publican_outbox(aws: dict[str, Any], db_session
         )
         seed.commit()
 
-    publish_as_asignaciones(aws, plan_message())
-    assert workers.consumer.poll_once(wait_time_seconds=0) == 1
-    publish_as_asignaciones(aws, message("AsignacionInterrumpidaEvent"))
+    publish_as_incidentes(aws, catalog_interruption())
     assert workers.consumer.poll_once(wait_time_seconds=0) == 1
 
     assert workers.outbox_once() == 1

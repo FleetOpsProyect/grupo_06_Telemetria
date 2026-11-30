@@ -96,6 +96,7 @@ def test_evento_ruta_iniciada_tiene_sobre_estandar_y_datos(mocks: dict[str, Magi
     envelope = json.loads(record.payload_json)
     assert envelope["evento_id"] == record.evento_id
     assert envelope["origen"] == "fleetops-telemetria"
+    assert envelope["event_type"] == "route_started_event"
     assert envelope["payload"]["ruta_id"] == result.id
     assert envelope["payload"]["hora_inicio"] == result.hora_inicio
 

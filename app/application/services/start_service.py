@@ -157,9 +157,9 @@ class StartRouteService:
 
     def _persist_with_event(self, route: Route) -> None:
         """Transactional Outbox: ruta, outbox_events, events y logs se confirman juntos."""
-        event = route_started_event(route)
-        event_id = str(event["evento_id"])
         corr_id = correlation_id_ctx.get()
+        event = route_started_event(route, correlation_id=corr_id)
+        event_id = str(event["evento_id"])
         payload = event["payload"]
         payload_dict = payload if isinstance(payload, dict) else {}
 

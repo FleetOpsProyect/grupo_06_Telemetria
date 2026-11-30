@@ -5,13 +5,14 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.application.services.assignment_message_service import TravelPlanNotAvailableError
-from app.domain.models.route import Route, RouteStatus
+from app.domain.models.route import Coordinate, Route, RouteStatus
+from app.domain.models.travel_plan import TravelPlan
 from app.infrastructure.db.orm_models import EventModel, LogModel, ProcessedEventModel
-from app.infrastructure.messaging.assignment_handler import handle_assignment_message
+from app.infrastructure.messaging.assignment_handler import handle_incident_message
 from app.infrastructure.repositories.assignment_message_store import (
     SqlAlchemyAssignmentMessageStore,
 )
@@ -23,39 +24,25 @@ START = datetime(2026, 10, 5, 8, tzinfo=UTC)
 FINISH = datetime(2026, 10, 5, 8, 15, tzinfo=UTC)
 
 
-def message(kind: str, **data: object) -> bytes:
+def save_demo_plan(db: Session) -> None:
+    factory = sessionmaker(bind=db.get_bind())
+    with factory.begin() as session:
+        SqlAlchemyAssignmentMessageStore(session).save_plan(
+            "asig-8472", TravelPlan(Coordinate(0, 0), Coordinate(0, 0.2), 1800)
+        )
+
+
+def catalog_interruption(kind: str = "severe_incident_reported_event") -> bytes:
     return json.dumps(
         {
-            "evento_id": str(uuid4()),
-            "tipo_evento": kind,
-            "version": "1.0",
-            "fecha_evento": START.isoformat(),
-            "origen": "asignaciones",
-            "datos": {"asignacion_id": "asig-8472", **data},
+            "event_id": str(uuid4()),
+            "event_type": kind,
+            "occurred_at": START.isoformat(),
+            "source": "incident",
+            "correlation_id": "demo-correlation",
+            "data": {"assignment_id": "asig-8472", "incident_id": "inc-302", "severity": "severe"},
         }
     ).encode()
-
-
-def severe_incident_message(**payload_extra: object) -> bytes:
-    return json.dumps(
-        {
-            "evento_id": str(uuid4()),
-            "tipo_evento": "severe_incident_reported_event",
-            "origen": "fleetops-incidentes",
-            "timestamp": FINISH.isoformat(),
-            "version": "1.0",
-            "payload": {"asignacion_id": "asig-8472", "incidente_id": "inc-302", **payload_extra},
-        }
-    ).encode()
-
-
-def plan_message() -> bytes:
-    return message(
-        "PlanViajeAsignacionEvent",
-        coordenada_origen={"latitud": 0, "longitud": 0},
-        coordenada_destino={"latitud": 0, "longitud": 0.2},
-        duracion_estimada_segundos=1800,
-    )
 
 
 def save_active_route(db: Session) -> None:
@@ -67,23 +54,22 @@ def save_active_route(db: Session) -> None:
 
 
 def deliver(db: Session, body: bytes) -> None:
-    handle_assignment_message(sessionmaker(bind=db.get_bind()), body, clock=lambda: FINISH)
+    handle_incident_message(sessionmaker(bind=db.get_bind()), body, clock=lambda: FINISH)
 
 
-def test_plan_from_message_is_used_to_close_route_once(db_session: Session) -> None:
-    deliver(db_session, plan_message())
+def test_local_plan_is_used_to_close_route_once(db_session: Session) -> None:
+    save_demo_plan(db_session)
     save_active_route(db_session)
-    interrupted = message("AsignacionInterrumpidaEvent", incidente_id="inc-302")
+    interrupted = catalog_interruption()
 
     deliver(db_session, interrupted)
     deliver(db_session, interrupted)
-    deliver(db_session, message("AsignacionInterrumpidaEvent"))
+    deliver(db_session, catalog_interruption())
 
     route = SqlAlchemyRouteRepository(db_session).get_by_id("ruta-1")
-    assert route is not None
-    assert route.estado == RouteStatus.INTERRUMPIDA
+    assert route is not None and route.estado == RouteStatus.INTERRUMPIDA
     assert route.distancia_recorrida_km == pytest.approx(11.12, abs=0.01)
-    assert route.destino is not None
+    assert route.destino is not None and route.destino.longitud == pytest.approx(0.1)
 
     events = SqlAlchemyOutboxRepository(db_session).get_pending()
     assert len(events) == 1
@@ -92,6 +78,13 @@ def test_plan_from_message_is_used_to_close_route_once(db_session: Session) -> N
     event = json.loads(events[0].payload_json)
     assert event["tipo_evento"] == "route_completed_event"
     assert event["origen"] == "fleetops-telemetria"
+    assert event["event_type"] == "route_completed_event"
+    assert event["event_id"] == event["evento_id"]
+    assert event["correlation_id"] == "demo-correlation"
+    assert event["data"]["route_status"] == "INTERRUPTED"
+    assert event["data"]["route_id"] == "ruta-1"
+    assert event["data"]["distance_km"] == pytest.approx(11.12, abs=0.01)
+    assert event["occurred_at"] == "2026-10-05T03:15:00-05:00"
     assert event["payload"] == {
         "ruta_id": "ruta-1",
         "asignacion_id": "asig-8472",
@@ -104,25 +97,31 @@ def test_plan_from_message_is_used_to_close_route_once(db_session: Session) -> N
     }
 
 
-def test_severe_incident_reported_event_cierra_ruta_sin_plan_previo(db_session: Session) -> None:
+@pytest.mark.parametrize("kind", ["minor_incident_reported_event", "interrupted_assignment_event"])
+def test_only_severe_incident_closes_the_route(db_session: Session, kind: str) -> None:
     save_active_route(db_session)
-    incident = severe_incident_message(coordenadas={"latitud": 3.4401, "longitud": -76.5260})
 
-    deliver(db_session, incident)
-    deliver(db_session, incident)  # Idempotencia
+    with pytest.raises(ValidationError):
+        deliver(db_session, catalog_interruption(kind))
 
     route = SqlAlchemyRouteRepository(db_session).get_by_id("ruta-1")
-    assert route is not None
-    assert route.estado == RouteStatus.INTERRUMPIDA
-    assert route.distancia_recorrida_km is not None and route.distancia_recorrida_km > 0
-    assert route.destino is not None
-    assert (route.destino.latitud, route.destino.longitud) == (3.4401, -76.5260)
+    assert route is not None and route.estado == RouteStatus.EN_CURSO
+    assert SqlAlchemyOutboxRepository(db_session).get_pending() == []
 
-    events = SqlAlchemyOutboxRepository(db_session).get_pending()
-    assert len(events) == 1
-    body = json.loads(events[0].payload_json)
-    assert body["tipo_evento"] == "route_completed_event"
-    assert body["payload"]["estado"] == "INTERRUMPIDA"
+
+def test_interruption_without_plan_uses_simulation(db_session: Session) -> None:
+    save_active_route(db_session)
+    interrupted = catalog_interruption()
+    deliver(db_session, interrupted)
+
+    route = SqlAlchemyRouteRepository(db_session).get_by_id("ruta-1")
+    assert route is not None and route.estado == RouteStatus.INTERRUMPIDA
+    assert route.distancia_recorrida_km is not None
+    assert 0 < route.distancia_recorrida_km <= 25
+    assert SqlAlchemyProcessedEventRepository(db_session).is_processed(
+        json.loads(interrupted)["event_id"]
+    )
+    assert len(SqlAlchemyOutboxRepository(db_session).get_pending()) == 1
 
     # Verifica las 5 tablas involucradas en HU-04: processed_events, events (IN/OUT) y logs
     processed = db_session.execute(select(ProcessedEventModel)).scalars().all()
@@ -137,42 +136,24 @@ def test_severe_incident_reported_event_cierra_ruta_sin_plan_previo(db_session: 
     assert any(log.code == "ROUTE_INTERRUPTED" and log.route_id == "ruta-1" for log in audit_logs)
 
 
-def test_severe_incident_sin_coordenadas_simula_destino_parcial(db_session: Session) -> None:
-    save_active_route(db_session)
+def test_interruption_without_active_route_is_consumed_without_outbox(db_session: Session) -> None:
+    interrupted = catalog_interruption()
+    deliver(db_session, interrupted)
 
-    deliver(db_session, severe_incident_message())
-
-    route = SqlAlchemyRouteRepository(db_session).get_by_id("ruta-1")
-    assert route is not None
-    assert route.estado == RouteStatus.INTERRUMPIDA
-    assert route.distancia_recorrida_km is not None and route.distancia_recorrida_km >= 0.5
-
-
-def test_missing_plan_leaves_route_and_event_available_for_retry(db_session: Session) -> None:
-    save_active_route(db_session)
-    interrupted = message("AsignacionInterrumpidaEvent")
-    with pytest.raises(TravelPlanNotAvailableError):
-        deliver(db_session, interrupted)
-
-    route = SqlAlchemyRouteRepository(db_session).get_by_id("ruta-1")
-    assert route is not None and route.estado == RouteStatus.EN_CURSO
-    assert not SqlAlchemyProcessedEventRepository(db_session).is_processed(
-        json.loads(interrupted)["evento_id"]
+    assert SqlAlchemyProcessedEventRepository(db_session).is_processed(
+        json.loads(interrupted)["event_id"]
     )
     assert SqlAlchemyOutboxRepository(db_session).get_pending() == []
-    db_session.rollback()
-
-    deliver(db_session, plan_message())
-    deliver(db_session, interrupted)
-    assert len(SqlAlchemyOutboxRepository(db_session).get_pending()) == 1
+    audit_logs = db_session.execute(select(LogModel)).scalars().all()
+    assert any(log.code == "NO_ACTIVE_ROUTE" for log in audit_logs)
 
 
 def test_outbox_failure_rolls_back_route_and_event_id(
     db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     save_active_route(db_session)
-    deliver(db_session, plan_message())
-    interrupted = message("AsignacionInterrumpidaEvent")
+    save_demo_plan(db_session)
+    interrupted = catalog_interruption()
 
     with monkeypatch.context() as patch:
 
@@ -186,7 +167,7 @@ def test_outbox_failure_rolls_back_route_and_event_id(
     route = SqlAlchemyRouteRepository(db_session).get_by_id("ruta-1")
     assert route is not None and route.estado == RouteStatus.EN_CURSO
     assert not SqlAlchemyProcessedEventRepository(db_session).is_processed(
-        json.loads(interrupted)["evento_id"]
+        json.loads(interrupted)["event_id"]
     )
     db_session.rollback()
 

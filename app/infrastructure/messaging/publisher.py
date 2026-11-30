@@ -14,13 +14,13 @@ from app.domain.ports.repositories import (
 from app.infrastructure.messaging.connection import get_sns_client
 
 
-def _tipo_evento(payload_json: str, default: str) -> str:
-    """Lee tipo_evento del JSON para usarlo como atributo de filtrado en SNS."""
+def _event_type(payload_json: str, key: str, default: str) -> str:
+    """Lee un tipo del JSON para usarlo como atributo de filtrado en SNS."""
     try:
         data = json.loads(payload_json)
     except ValueError:
         return default
-    value = data.get("tipo_evento") if isinstance(data, dict) else None
+    value = data.get(key) if isinstance(data, dict) else None
     return value if isinstance(value, str) and value else default
 
 
@@ -39,7 +39,7 @@ class SnsEventPublisher(IEventPublisher):
 
     def publish(self, routing_key: str, payload_json: str) -> bool:
         """
-        Publica el JSON en SNS con los atributos tipo_evento y routing_key.
+        Publica en SNS con event_type y los atributos históricos tipo_evento/routing_key.
 
         Las suscripciones SQS de otros servicios filtran por esos atributos.
         """
@@ -47,13 +47,18 @@ class SnsEventPublisher(IEventPublisher):
             logger.warning("SNS_TOPIC_ARN no está configurado; el evento queda pendiente.")
             return False
         try:
+            legacy_type = _event_type(payload_json, "tipo_evento", routing_key)
             self.client.publish(
                 TopicArn=self.topic_arn,
                 Message=payload_json,
                 MessageAttributes={
                     "tipo_evento": {
                         "DataType": "String",
-                        "StringValue": _tipo_evento(payload_json, routing_key),
+                        "StringValue": legacy_type,
+                    },
+                    "event_type": {
+                        "DataType": "String",
+                        "StringValue": _event_type(payload_json, "event_type", legacy_type),
                     },
                     "routing_key": {"DataType": "String", "StringValue": routing_key},
                 },

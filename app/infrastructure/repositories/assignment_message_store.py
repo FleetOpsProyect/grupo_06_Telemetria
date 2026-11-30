@@ -1,5 +1,8 @@
 """Persistencia del flujo de eventos HU-04 usando exclusivamente las 5 tablas del diagrama."""
 
+from datetime import UTC, datetime
+from uuid import uuid4
+
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import Insert as PostgresInsert
 from sqlalchemy.dialects.sqlite import Insert as SQLiteInsert
@@ -39,6 +42,33 @@ class SqlAlchemyAssignmentMessageStore:
             .returning(ProcessedEventModel.event_id)
         )
         return self.session.execute(stmt).scalar_one_or_none() is not None
+
+    def save_plan(self, assignment_id: str, plan: TravelPlan) -> None:
+        """Persiste un plan de viaje de prueba en la tabla `events` (sin tabla adicional)."""
+        self.add_event_log(
+            EventLogRecord(
+                event_id=str(uuid4()),
+                route_id=None,
+                event_type="PlanViajeAsignacionEvent",
+                version="1.0",
+                occurred_at=datetime.now(UTC),
+                source="demo",
+                correlation_id=None,
+                direction="INCOMING",
+                data={
+                    "asignacion_id": assignment_id,
+                    "coordenada_origen": {
+                        "latitud": plan.origin.latitud,
+                        "longitud": plan.origin.longitud,
+                    },
+                    "coordenada_destino": {
+                        "latitud": plan.destination.latitud,
+                        "longitud": plan.destination.longitud,
+                    },
+                    "duracion_estimada_segundos": plan.duration_seconds,
+                },
+            )
+        )
 
     def get_plan(self, assignment_id: str) -> TravelPlan | None:
         """Recupera el plan de viaje almacenado en `events` (`PlanViajeAsignacionEvent`)."""

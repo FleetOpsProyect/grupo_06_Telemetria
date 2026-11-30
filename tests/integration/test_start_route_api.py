@@ -95,6 +95,7 @@ def test_deja_route_started_event_pendiente_en_outbox(
     assert outbox[0].event_type == "route_started_event"
     assert outbox[0].routing_key == "telemetria.ruta.iniciada"
     assert outbox[0].publication_status == "PENDING"
+    assert outbox[0].message["event_type"] == "route_started_event"
     assert outbox[0].message["payload"]["ruta_id"] == route_id
 
     events = db_session.execute(select(EventModel)).scalars().all()
