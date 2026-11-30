@@ -2,11 +2,11 @@
 
 from fastapi import APIRouter, Depends, status
 
-from app.application.dtos.common import ErrorResponse
 from app.application.dtos.route import RouteResponseDTO
 from app.application.dtos.route_start import RouteStartDTO
 from app.application.services.start_service import StartRouteService
 from app.core.security import AuthenticatedUser, require_driver_authorization
+from app.presentation.api.v1.responses import route_responses
 from app.presentation.dependencies import get_start_route_service
 
 router = APIRouter(prefix="/route", tags=["Rutas"])
@@ -17,18 +17,19 @@ router = APIRouter(prefix="/route", tags=["Rutas"])
     response_model=RouteResponseDTO,
     status_code=status.HTTP_201_CREATED,
     summary="Iniciar ruta asociada a una asignación (HU-01)",
-    responses={
-        201: {"model": RouteResponseDTO, "description": "Ruta iniciada en estado EN_CURSO"},
-        400: {"model": ErrorResponse, "description": "DATOS_INVALIDOS o JSON_INVALIDO"},
-        401: {"model": ErrorResponse, "description": "NO_AUTENTICADO"},
-        403: {"model": ErrorResponse, "description": "ACCESO_DENEGADO"},
-        404: {"model": ErrorResponse, "description": "ASIGNACION_NO_ENCONTRADA"},
-        409: {"model": ErrorResponse, "description": "ASIGNACION_NO_PENDIENTE o RUTA_DUPLICADA"},
-        503: {
-            "model": ErrorResponse,
-            "description": "DEPENDENCIA_NO_DISPONIBLE (Asignaciones) o SERVICIO_NO_DISPONIBLE (BD)",
+    responses=route_responses(
+        201,
+        RouteResponseDTO,
+        "Ruta iniciada en estado EN_CURSO",
+        {
+            400: "DATOS_INVALIDOS o JSON_INVALIDO",
+            401: "NO_AUTENTICADO",
+            403: "ACCESO_DENEGADO",
+            404: "ASIGNACION_NO_ENCONTRADA",
+            409: "ASIGNACION_NO_PENDIENTE o RUTA_DUPLICADA",
+            503: "DEPENDENCIA_NO_DISPONIBLE (Asignaciones) o SERVICIO_NO_DISPONIBLE (BD)",
         },
-    },
+    ),
 )
 def start_route(
     dto: RouteStartDTO,

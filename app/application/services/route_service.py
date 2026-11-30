@@ -1,19 +1,19 @@
 """Servicio de aplicación para consultas de rutas con auditoría en `logs` (HU-02 y HU-05)."""
 
 import re
-from typing import Any
 
 from app.application.dtos.common import PaginatedResponse
 from app.application.dtos.route_query import RouteDetailDTO, RouteSummaryDTO
+from app.application.services.audit_helpers import record_audit
 from app.core.exceptions import (
     DatabaseUnavailableError,
     EntityNotFoundError,
     ForbiddenError,
     ValidationError,
 )
-from app.core.logging import correlation_id_ctx, logger
+from app.core.logging import logger
 from app.domain.models.route import RouteStatus
-from app.domain.ports.repositories import AuditLogRecord, IAuditLogRepository, IRouteRepository
+from app.domain.ports.repositories import IAuditLogRepository, IRouteRepository
 
 _ASSIGNMENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
@@ -28,29 +28,6 @@ class RouteService:
     ) -> None:
         self.route_repo = route_repo
         self.audit_log_repo = audit_log_repo
-
-    def _audit(
-        self,
-        level: str,
-        operation: str,
-        code: str,
-        message: str,
-        *,
-        route_id: str | None = None,
-        context: dict[str, Any] | None = None,
-    ) -> None:
-        if self.audit_log_repo is not None:
-            self.audit_log_repo.record(
-                AuditLogRecord(
-                    level=level,
-                    operation=operation,
-                    code=code,
-                    message=message,
-                    route_id=route_id,
-                    correlation_id=correlation_id_ctx.get(),
-                    context=context,
-                )
-            )
 
     def list_routes(
         self,
@@ -86,11 +63,12 @@ class RouteService:
             logger.error(f"Error de persistencia al listar rutas: {exc}")
             raise
 
-        self._audit(
-            "INFO",
-            "GET /route",
-            "ROUTES_LISTED",
-            f"Consulta de rutas completada (total={total})",
+        record_audit(
+            self.audit_log_repo,
+            level="INFO",
+            operation="GET /route",
+            code="ROUTES_LISTED",
+            message=f"Consulta de rutas completada (total={total})",
             context={
                 "total": total,
                 "page": page,
@@ -111,20 +89,22 @@ class RouteService:
         route = self.route_repo.get_by_id(route_id)
         if not route:
             msg = f"No existe una ruta con id {route_id}"
-            self._audit(
-                "WARN",
-                "GET /route/{id}",
-                "RUTA_NO_ENCONTRADA",
-                msg,
+            record_audit(
+                self.audit_log_repo,
+                level="WARN",
+                operation="GET /route/{id}",
+                code="RUTA_NO_ENCONTRADA",
+                message=msg,
                 context={"route_id": route_id},
             )
             raise EntityNotFoundError(msg, code="RUTA_NO_ENCONTRADA")
 
-        self._audit(
-            "INFO",
-            "GET /route/{id}",
-            "ROUTE_DETAIL_FOUND",
-            f"Detalle consultado para ruta {route.id}",
+        record_audit(
+            self.audit_log_repo,
+            level="INFO",
+            operation="GET /route/{id}",
+            code="ROUTE_DETAIL_FOUND",
+            message=f"Detalle consultado para ruta {route.id}",
             route_id=route.id,
         )
         return RouteDetailDTO.from_domain(route)
@@ -161,35 +141,35 @@ class RouteService:
 
         if route is None:
             msg = f"No existe una ruta asociada a la asignación {asignacion_id}"
-            self._audit(
-                "WARN",
-                operation,
-                "RUTA_NO_ENCONTRADA",
-                msg,
+            record_audit(
+                self.audit_log_repo,
+                level="WARN",
+                operation=operation,
+                code="RUTA_NO_ENCONTRADA",
+                message=msg,
                 context={"asignacion_id": asignacion_id, "conductor_id": conductor_id},
             )
             raise EntityNotFoundError(msg, code="RUTA_NO_ENCONTRADA")
 
         if route.conductor_id != conductor_id:
             msg = "No tiene permisos para consultar rutas de otro conductor"
-            self._audit(
-                "WARN",
-                operation,
-                "ACCESO_DENEGADO",
-                msg,
+            record_audit(
+                self.audit_log_repo,
+                level="WARN",
+                operation=operation,
+                code="ACCESO_DENEGADO",
+                message=msg,
                 route_id=route.id,
-                context={
-                    "asignacion_id": asignacion_id,
-                    "requester_driver_id": conductor_id,
-                },
+                context={"asignacion_id": asignacion_id, "requester_driver_id": conductor_id},
             )
             raise ForbiddenError(msg, code="ACCESO_DENEGADO")
 
-        self._audit(
-            "INFO",
-            operation,
-            "DRIVER_ROUTE_FOUND",
-            f"Conductor {conductor_id} consultó ruta {route.id}",
+        record_audit(
+            self.audit_log_repo,
+            level="INFO",
+            operation=operation,
+            code="DRIVER_ROUTE_FOUND",
+            message=f"Conductor {conductor_id} consultó ruta {route.id}",
             route_id=route.id,
             context={"asignacion_id": asignacion_id, "estado": route.estado.value},
         )
