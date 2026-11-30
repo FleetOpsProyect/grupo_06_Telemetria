@@ -1,4 +1,4 @@
-"""Entrada para el cuerpo JSON de un mensaje local o de una cola SQS."""
+"""Entrada para el cuerpo JSON de un mensaje local o de una cola SQS (HU-04)."""
 
 from collections.abc import Callable
 from datetime import UTC, datetime

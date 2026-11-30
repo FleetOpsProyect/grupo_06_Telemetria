@@ -1,16 +1,19 @@
-"""Contratos SNS de inicio y cierre de las rutas de Telemetría."""
+"""Contratos SNS de inicio y cierre de las rutas de Telemetría (catálogo + DAS v3 §10.1)."""
 
 from datetime import UTC, datetime, timedelta, timezone
 from uuid import uuid4
 
 from app.domain.models.route import Route, RouteStatus
 
+EVENT_SOURCE = "fleetops-telemetria"
+EVENT_VERSION = "1.0"
+FLEETOPS_TIMEZONE = timezone(timedelta(hours=-5))
+
+# Únicos dos eventos salientes definidos en DAS v3 §10.1
 ROUTE_STARTED_EVENT = "route_started_event"
 ROUTE_STARTED_ROUTING_KEY = "telemetria.ruta.iniciada"
 ROUTE_COMPLETED_EVENT = "route_completed_event"
 ROUTE_COMPLETED_ROUTING_KEY = "telemetria.ruta.finalizada"
-EVENT_SOURCE = "fleetops-telemetria"
-FLEETOPS_TIMEZONE = timezone(timedelta(hours=-5))
 
 
 def _envelope(
@@ -33,7 +36,7 @@ def _envelope(
         "tipo_evento": event_type,
         "origen": EVENT_SOURCE,
         "timestamp": occurred_at.astimezone(UTC).isoformat(),
-        "version": "1.0",
+        "version": EVENT_VERSION,
         "payload": payload,
     }
 
@@ -52,6 +55,7 @@ def route_started_data(route: Route) -> dict[str, object]:
 
 
 def route_started_event(route: Route, correlation_id: str | None = None) -> dict[str, object]:
+    """Construye el sobre `route_started_event` para inicio de ruta (HU-01)."""
     return _envelope(
         ROUTE_STARTED_EVENT,
         route.hora_inicio,

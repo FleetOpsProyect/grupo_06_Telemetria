@@ -105,8 +105,8 @@ def test_get_route_detail_200_y_404(client: TestClient, db_session: Session) -> 
 
     ok = client.get(f"{URL}/r-det")
     assert ok.status_code == 200
-    assert ok.json()["coordenada_origen"] == {"latitud": 3.4516, "longitud": -76.532}
-    assert ok.json()["coordenada_destino"] == {"latitud": 3.4372, "longitud": -76.5225}
+    assert ok.json()["origen"] == {"latitud": 3.4516, "longitud": -76.532}
+    assert ok.json()["destino"] == {"latitud": 3.4372, "longitud": -76.5225}
 
     not_found = client.get(f"{URL}/no-existe")
     assert not_found.status_code == 404

@@ -1,4 +1,4 @@
-"""DTOs transversales para paginación, filtros comunes y respuestas de error."""
+"""DTOs transversales para paginación y respuestas de error estandarizadas."""
 
 from typing import Generic, TypeVar
 
@@ -20,13 +20,6 @@ class ErrorResponse(BaseModel):
     codigo: str
     mensaje: str
     errores: list[ErrorDetail] = Field(default_factory=list)
-
-
-class PaginationParams(BaseModel):
-    """Parámetros de paginación para consultas de listados."""
-
-    page: int = Field(default=0, ge=0, description="Índice de página base 0")
-    size: int = Field(default=20, ge=1, le=100, description="Tamaño de página entre 1 y 100")
 
 
 class PaginatedResponse(BaseModel, Generic[T]):

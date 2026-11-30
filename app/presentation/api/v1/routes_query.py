@@ -5,12 +5,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query, status
 
-from app.application.dtos.common import ErrorResponse, PaginatedResponse
-from app.application.dtos.route_query import (
-    DriverAssignmentRouteDTO,
-    RouteDetailDTO,
-    RouteSummaryDTO,
-)
+from app.application.dtos.common import PaginatedResponse
+from app.application.dtos.route_query import RouteDetailDTO, RouteSummaryDTO
 from app.application.services.route_service import RouteService
 from app.core.security import (
     AuthenticatedUser,
@@ -19,6 +15,7 @@ from app.core.security import (
     verify_authorization,
 )
 from app.domain.models.route import RouteStatus
+from app.presentation.api.v1.responses import route_responses
 from app.presentation.dependencies import get_route_service
 
 router = APIRouter(prefix="/route", tags=["Rutas"])
@@ -29,12 +26,12 @@ router = APIRouter(prefix="/route", tags=["Rutas"])
     response_model=PaginatedResponse[RouteSummaryDTO],
     status_code=status.HTTP_200_OK,
     summary="Listar rutas con filtros y paginación (HU-02 / HU-05)",
-    responses={
-        200: {"model": PaginatedResponse[RouteSummaryDTO], "description": "Listado paginado"},
-        400: {"model": ErrorResponse, "description": "DATOS_INVALIDOS"},
-        401: {"model": ErrorResponse, "description": "NO_AUTENTICADO"},
-        503: {"model": ErrorResponse, "description": "SERVICIO_NO_DISPONIBLE"},
-    },
+    responses=route_responses(
+        200,
+        PaginatedResponse[RouteSummaryDTO],
+        "Listado paginado",
+        {400: "DATOS_INVALIDOS", 401: "NO_AUTENTICADO", 503: "SERVICIO_NO_DISPONIBLE"},
+    ),
 )
 def listar_rutas(
     asignacion_id: str | None = Query(default=None, min_length=1),
@@ -68,23 +65,27 @@ def listar_rutas(
 
 @router.get(
     "/assignment/{asignacion_id}",
-    response_model=DriverAssignmentRouteDTO,
+    response_model=RouteDetailDTO,
     status_code=status.HTTP_200_OK,
     summary="Consultar ruta activa o histórica por asignación del conductor (HU-02)",
-    responses={
-        200: {"model": DriverAssignmentRouteDTO, "description": "Ruta encontrada"},
-        400: {"model": ErrorResponse, "description": "DATOS_INVALIDOS"},
-        401: {"model": ErrorResponse, "description": "NO_AUTENTICADO"},
-        403: {"model": ErrorResponse, "description": "ACCESO_DENEGADO"},
-        404: {"model": ErrorResponse, "description": "RUTA_NO_ENCONTRADA"},
-        503: {"model": ErrorResponse, "description": "SERVICIO_NO_DISPONIBLE"},
-    },
+    responses=route_responses(
+        200,
+        RouteDetailDTO,
+        "Ruta encontrada",
+        {
+            400: "DATOS_INVALIDOS",
+            401: "NO_AUTENTICADO",
+            403: "ACCESO_DENEGADO",
+            404: "RUTA_NO_ENCONTRADA",
+            503: "SERVICIO_NO_DISPONIBLE",
+        },
+    ),
 )
 def obtener_ruta_por_asignacion(
     asignacion_id: str,
     service: RouteService = Depends(get_route_service),
     driver: AuthenticatedUser = Depends(require_driver_authorization),
-) -> DriverAssignmentRouteDTO:
+) -> RouteDetailDTO:
     """
     Consulta de solo lectura sobre la base de datos local para la asignación del conductor.
 
@@ -101,16 +102,17 @@ def obtener_ruta_por_asignacion(
     response_model=RouteDetailDTO,
     status_code=status.HTTP_200_OK,
     summary="Consultar detalle completo de una ruta por ID (HU-05)",
-    responses={
-        200: {"model": RouteDetailDTO, "description": "Detalle de la ruta"},
-        404: {"model": ErrorResponse, "description": "RUTA_NO_ENCONTRADA"},
-        503: {"model": ErrorResponse, "description": "SERVICIO_NO_DISPONIBLE"},
-    },
+    responses=route_responses(
+        200,
+        RouteDetailDTO,
+        "Detalle de la ruta",
+        {401: "NO_AUTENTICADO", 404: "RUTA_NO_ENCONTRADA", 503: "SERVICIO_NO_DISPONIBLE"},
+    ),
 )
 def obtener_ruta_detalle(
     route_id: str,
     service: RouteService = Depends(get_route_service),
     _auth: dict[str, Any] = Depends(verify_authorization),
 ) -> RouteDetailDTO:
-    """Retorna ruta incluyendo origen y destino."""
+    """Retorna el detalle completo de la ruta incluyendo origen y destino (DAS v3 §2.7)."""
     return service.get_route_detail(route_id)

@@ -129,9 +129,10 @@ def test_flujo_completo_sqs_a_outbox_a_sns(aws: dict[str, Any], db_session: Sess
     consumer = SqsAssignmentConsumer(factory)
 
     with Session(bind=db_session.get_bind()) as seed:
-        SqlAlchemyRouteRepository(seed).save(
+        SqlAlchemyRouteRepository(seed).add(
             Route("ruta-1", "asig-8472", "veh-1", "cond-1", hora_inicio=START)
         )
+        seed.commit()
     publish_as_incidentes(aws, catalog_interruption("minor_incident_reported_event"))
     publish_as_incidentes(aws, catalog_interruption("interrupted_assignment_event"))
     assert consumer.poll_once(wait_time_seconds=0) == 0
@@ -252,6 +253,7 @@ def test_health_falla_en_produccion_sin_mensajeria(
     monkeypatch.setattr(settings, "environment", "production")
     response = client.get("/health")
     assert response.status_code == 503
+    assert response.json()["codigo"] == "SERVICIO_DEGRADADO"
 
 
 def _wait_until(condition: Any, timeout: float = 10.0) -> bool:
@@ -268,9 +270,10 @@ def test_workers_consumen_cola_y_publican_outbox(aws: dict[str, Any], db_session
     factory = sessionmaker(bind=db_session.get_bind())
     workers = MessagingWorkers(factory)
     with Session(bind=db_session.get_bind()) as seed:
-        SqlAlchemyRouteRepository(seed).save(
+        SqlAlchemyRouteRepository(seed).add(
             Route("ruta-3", "asig-8472", "veh-1", "cond-1", hora_inicio=START)
         )
+        seed.commit()
 
     publish_as_incidentes(aws, catalog_interruption())
     assert workers.consumer.poll_once(wait_time_seconds=0) == 1
@@ -323,8 +326,15 @@ def test_lifespan_arranca_workers_si_hay_mensajeria(
 ) -> None:
     monkeypatch.setattr(settings, "messaging_workers_enabled", True)
     started: list[str] = []
-    monkeypatch.setattr(MessagingWorkers, "start", lambda self: started.append("start"))
-    monkeypatch.setattr(MessagingWorkers, "stop", lambda self, timeout=25.0: started.append("stop"))
+
+    def fake_start(self: MessagingWorkers) -> None:
+        started.append("start")
+
+    def fake_stop(self: MessagingWorkers, timeout: float = 25.0) -> None:
+        started.append("stop")
+
+    monkeypatch.setattr(MessagingWorkers, "start", fake_start)
+    monkeypatch.setattr(MessagingWorkers, "stop", fake_stop)
     with TestClient(app):
         pass
     assert started == ["start", "stop"]

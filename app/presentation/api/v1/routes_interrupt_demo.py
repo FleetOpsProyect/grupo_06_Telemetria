@@ -11,7 +11,6 @@ from sqlalchemy.orm import sessionmaker
 
 from app.application.dtos.route_query import RouteDetailDTO
 from app.domain.models.route import Coordinate, Route
-from app.domain.models.travel_plan import Coordinate as PlanCoordinate
 from app.domain.models.travel_plan import TravelPlan
 from app.infrastructure.db.session import Base
 from app.infrastructure.messaging.assignment_handler import handle_incident_message
@@ -52,14 +51,15 @@ def simulate_route_interruption(body: InterruptionDemoRequest) -> InterruptionDe
             hora_inicio=finished_at - timedelta(minutes=body.elapsed_minutes),
         )
         with factory() as session:
-            SqlAlchemyRouteRepository(session).save(route)
+            SqlAlchemyRouteRepository(session).add(route)
+            session.commit()
 
         if body.include_plan:
             # Preparar datos en SQLite no agrega otro evento al contrato de entrada.
             with factory.begin() as session:
                 SqlAlchemyAssignmentMessageStore(session).save_plan(
                     route.asignacion_id,
-                    TravelPlan(PlanCoordinate(0, 0), PlanCoordinate(0, 0.2), 1800),
+                    TravelPlan(Coordinate(0, 0), Coordinate(0, 0.2), 1800),
                 )
         interruption = json.dumps(
             {

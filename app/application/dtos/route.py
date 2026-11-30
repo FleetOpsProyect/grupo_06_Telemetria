@@ -1,39 +1,24 @@
-"""DTOs de ejemplo transaccional para el arquetipo (Creación y Consulta de Rutas)."""
+"""DTOs base de coordenadas y respuesta de inicio de ruta (HU-01, DAS v3 §2.4)."""
 
-from pydantic import BaseModel, Field, field_validator
+from typing import Annotated
 
-from app.core.exceptions import ValidationError
+from pydantic import BaseModel, Field
+
 from app.domain.models.route import Route
 
-
-class RouteCreateDTO(BaseModel):
-    """Schema de entrada para crear una ruta en el arquetipo."""
-
-    asignacion_id: str = Field(..., min_length=1, description="Identificador de la asignación")
-    vehiculo_id: str = Field(..., min_length=1, description="Identificador del vehículo")
-    conductor_id: str = Field(..., min_length=1, description="Identificador del conductor")
-
-    @field_validator("asignacion_id", "vehiculo_id", "conductor_id")
-    @classmethod
-    def validate_non_empty(cls, value: str) -> str:
-        stripped = value.strip()
-        if not stripped:
-            raise ValidationError(
-                message="Los campos de identificación no pueden estar vacíos",
-                details=[{"campo": "identificador", "detalle": "Cadena vacía no permitida"}],
-            )
-        return stripped
+Latitud = Annotated[float, Field(ge=-90, le=90)]
+Longitud = Annotated[float, Field(ge=-180, le=180)]
 
 
 class CoordinateDTO(BaseModel):
-    """Coordenada geografica en grados decimales"""
+    """Coordenada geográfica en grados decimales."""
 
-    latitud: float
-    longitud: float
+    latitud: Latitud
+    longitud: Longitud
 
 
 class RouteResponseDTO(BaseModel):
-    """Schema de salida con los datos de la ruta."""
+    """Respuesta `201 Created` de `POST /route/start` según contrato DAS v3 §2.4."""
 
     id: str
     asignacion_id: str
@@ -41,21 +26,21 @@ class RouteResponseDTO(BaseModel):
     conductor_id: str
     estado: str
     hora_inicio: str
-    coordenada_origen: CoordinateDTO
+    origen_latitud: float
+    origen_longitud: float
 
     model_config = {"from_attributes": True}
 
     @classmethod
     def from_domain(cls, route: Route) -> "RouteResponseDTO":
-        """Mapea la entidad de dominio a la respuesta HTTP (misma forma en POST y GET)"""
+        """Mapea la entidad de dominio Route a la respuesta inicial de HU-01."""
         return cls(
             id=route.id,
             asignacion_id=route.asignacion_id,
             vehiculo_id=route.vehiculo_id,
             conductor_id=route.conductor_id,
-            estado=route.estado,
+            estado=route.estado.value,
             hora_inicio=route.hora_inicio.isoformat(),
-            coordenada_origen=CoordinateDTO(
-                latitud=route.origen.latitud, longitud=route.origen.longitud
-            ),
+            origen_latitud=route.origen.latitud,
+            origen_longitud=route.origen.longitud,
         )
