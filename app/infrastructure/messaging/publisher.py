@@ -4,9 +4,13 @@ import json
 from typing import Any
 
 from app.core.config import settings
-from app.core.logging import logger
+from app.core.logging import correlation_id_ctx, logger
 from app.domain.ports.event_publisher import IEventPublisher
-from app.domain.ports.repositories import IOutboxRepository
+from app.domain.ports.repositories import (
+    AuditLogRecord,
+    IAuditLogRepository,
+    IOutboxRepository,
+)
 from app.infrastructure.messaging.connection import get_sns_client
 
 
@@ -61,9 +65,11 @@ class SnsEventPublisher(IEventPublisher):
 
 
 def dispatch_pending_outbox_events(
-    outbox_repo: IOutboxRepository, publisher: IEventPublisher
+    outbox_repo: IOutboxRepository,
+    publisher: IEventPublisher,
+    audit_log_repo: IAuditLogRepository | None = None,
 ) -> int:
-    """Worker que despacha los eventos pendientes acumulados en la tabla outbox_eventos."""
+    """Worker que despacha los eventos `PENDING` de `outbox_events` hacia AWS SNS."""
     pending = outbox_repo.get_pending(limit=20)
     dispatched_count = 0
 
@@ -71,12 +77,25 @@ def dispatch_pending_outbox_events(
         try:
             success = publisher.publish(item.routing_key, item.payload_json)
             if success:
-                outbox_repo.mark_published(item.id)
+                outbox_repo.mark_published(item.evento_id)
                 dispatched_count += 1
+                if audit_log_repo is not None:
+                    audit_log_repo.record(
+                        AuditLogRecord(
+                            level="INFO",
+                            operation="OUTBOX_WORKER",
+                            code="OUTBOX_PUBLISHED",
+                            message=f"Evento {item.tipo_evento} publicado en SNS",
+                            route_id=item.route_id,
+                            correlation_id=correlation_id_ctx.get(),
+                            event_id=item.evento_id,
+                            context={"routing_key": item.routing_key},
+                        )
+                    )
             else:
-                outbox_repo.mark_failed(item.id)
+                outbox_repo.mark_failed(item.evento_id)
         except Exception as e:
-            logger.error(f"Fallo al despachar outbox {item.id}: {e}")
-            outbox_repo.mark_failed(item.id)
+            logger.error(f"Fallo al despachar outbox {item.evento_id}: {e}")
+            outbox_repo.mark_failed(item.evento_id)
 
     return dispatched_count

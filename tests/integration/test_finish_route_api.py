@@ -1,6 +1,5 @@
 """Tests de integración HU-03: POST /route con SQLite en memoria."""
 
-import json
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
@@ -16,7 +15,7 @@ from app.core.config import settings
 from app.core.exceptions import DatabaseUnavailableError
 from app.domain.models.route import Coordinate, Route, RouteStatus
 from app.domain.models.trip_simulation import haversine_km
-from app.infrastructure.db.orm_models import OutboxModel, RouteModel
+from app.infrastructure.db.orm_models import EventModel, LogModel, OutboxEventModel, RouteModel
 from app.infrastructure.repositories.route_repository import SqlAlchemyRouteRepository
 from app.main import app
 from app.presentation.dependencies import get_route_repository
@@ -72,10 +71,10 @@ def test_200_con_destino_enviado_finaliza_y_guarda_el_cierre(
 
     db_session.expire_all()
     model = db_session.get(RouteModel, route.id)
-    assert model is not None and model.estado == "FINALIZADA"
-    assert model.hora_fin is not None
-    assert (model.latitud_destino, model.longitud_destino) == (3.4372, -76.5225)
-    assert model.distancia_recorrida_km == esperado
+    assert model is not None and model.status == "COMPLETED"
+    assert model.ended_at is not None
+    assert (model.destination_latitude, model.destination_longitude) == (3.4372, -76.5225)
+    assert model.distance_traveled_km == esperado
 
 
 def test_200_sin_destino_simula_uno_a_5_25_km(client: TestClient, db_session: Session) -> None:
@@ -106,14 +105,23 @@ def test_deja_route_completed_event_pendiente_en_outbox(
 
     client.post(URL, json={"asignacion_id": "asig-evento", **DESTINO}, headers=_driver_headers())
 
-    outbox = db_session.execute(select(OutboxModel)).scalars().all()
+    outbox = db_session.execute(select(OutboxEventModel)).scalars().all()
     assert len(outbox) == 1
-    assert outbox[0].tipo_evento == "route_completed_event"
+    assert outbox[0].route_id == route.id
+    assert outbox[0].event_type == "route_completed_event"
     assert outbox[0].routing_key == "telemetria.ruta.finalizada"
-    assert outbox[0].estado == "PENDIENTE"
-    payload = json.loads(outbox[0].payload_json)["payload"]
+    assert outbox[0].publication_status == "PENDING"
+    payload = outbox[0].message["payload"]
     assert payload["ruta_id"] == route.id
     assert payload["estado"] == "FINALIZADA"
+
+    events = db_session.execute(select(EventModel)).scalars().all()
+    assert len(events) == 1
+    assert events[0].event_id == outbox[0].event_id
+    assert events[0].direction == "OUTGOING"
+
+    logs = db_session.execute(select(LogModel)).scalars().all()
+    assert any(log.code == "ROUTE_COMPLETED" and log.route_id == route.id for log in logs)
 
 
 def test_tambien_responde_sin_prefijo_api_v1(client: TestClient, db_session: Session) -> None:
@@ -177,7 +185,7 @@ def test_409_si_la_ruta_ya_estaba_finalizada_y_no_duplica_evento(
 
     assert response.status_code == 409
     assert response.json()["codigo"] == "ESTADO_RUTA_INVALIDO"
-    assert len(db_session.execute(select(OutboxModel)).scalars().all()) == 1
+    assert len(db_session.execute(select(OutboxEventModel)).scalars().all()) == 1
 
 
 def test_update_condicional_solo_deja_ganar_un_cierre(db_session: Session) -> None:
@@ -249,7 +257,7 @@ def test_503_si_la_bd_no_responde_y_no_emite_eventos(
 
     assert response.status_code == 503
     assert response.json()["codigo"] == "SERVICIO_NO_DISPONIBLE"
-    assert db_session.execute(select(OutboxModel)).scalars().all() == []
+    assert db_session.execute(select(OutboxEventModel)).scalars().all() == []
 
 
 def test_repositorio_exige_destino_para_finalizar(db_session: Session) -> None:

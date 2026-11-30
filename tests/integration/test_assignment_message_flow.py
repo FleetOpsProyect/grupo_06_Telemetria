@@ -5,10 +5,12 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.application.services.assignment_message_service import TravelPlanNotAvailableError
 from app.domain.models.route import Route, RouteStatus
+from app.infrastructure.db.orm_models import EventModel, LogModel, ProcessedEventModel
 from app.infrastructure.messaging.assignment_handler import handle_assignment_message
 from app.infrastructure.repositories.assignment_message_store import (
     SqlAlchemyAssignmentMessageStore,
@@ -121,6 +123,18 @@ def test_severe_incident_reported_event_cierra_ruta_sin_plan_previo(db_session: 
     body = json.loads(events[0].payload_json)
     assert body["tipo_evento"] == "route_completed_event"
     assert body["payload"]["estado"] == "INTERRUMPIDA"
+
+    # Verifica las 5 tablas involucradas en HU-04: processed_events, events (IN/OUT) y logs
+    processed = db_session.execute(select(ProcessedEventModel)).scalars().all()
+    assert len(processed) == 1
+    assert processed[0].event_type == "severe_incident_reported_event"
+
+    event_logs = db_session.execute(select(EventModel)).scalars().all()
+    assert {e.direction for e in event_logs} == {"INCOMING", "OUTGOING"}
+    assert all(e.route_id == "ruta-1" for e in event_logs)
+
+    audit_logs = db_session.execute(select(LogModel)).scalars().all()
+    assert any(log.code == "ROUTE_INTERRUPTED" and log.route_id == "ruta-1" for log in audit_logs)
 
 
 def test_severe_incident_sin_coordenadas_simula_destino_parcial(db_session: Session) -> None:

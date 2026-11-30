@@ -21,9 +21,9 @@ def _route(asignacion_id: str, route_id: str = "r1") -> Route:
 
 def _outbox_record() -> OutboxRecord:
     return OutboxRecord(
-        id="o1",
         evento_id="e1",
-        tipo_evento="RutaIniciadaEvent",
+        route_id="r1",
+        tipo_evento="route_started_event",
         routing_key="telemetria.ruta.iniciada",
         payload_json="{}",
     )
@@ -76,3 +76,69 @@ def test_misma_asignacion_dos_veces_lanza_ruta_duplicada(db_session: Session) ->
         repo.add(_route("a1", route_id="r2"))
 
     assert exc.value.code == "RUTA_DUPLICADA"
+
+
+def test_esquema_tiene_exactamente_las_5_tablas_y_columnas_del_diagrama_er() -> None:
+    from app.infrastructure.db.session import Base
+
+    assert set(Base.metadata.tables.keys()) == {
+        "routes",
+        "outbox_events",
+        "processed_events",
+        "events",
+        "logs",
+    }
+    assert set(Base.metadata.tables["routes"].columns.keys()) == {
+        "id",
+        "assignment_id",
+        "vehicle_id",
+        "driver_id",
+        "status",
+        "started_at",
+        "ended_at",
+        "origin_latitude",
+        "origin_longitude",
+        "destination_latitude",
+        "destination_longitude",
+        "distance_traveled_km",
+    }
+    assert set(Base.metadata.tables["outbox_events"].columns.keys()) == {
+        "event_id",
+        "route_id",
+        "event_type",
+        "routing_key",
+        "message",
+        "publication_status",
+        "attempts",
+        "created_at",
+        "published_at",
+    }
+    assert set(Base.metadata.tables["processed_events"].columns.keys()) == {
+        "event_id",
+        "event_type",
+        "processed_at",
+    }
+    assert set(Base.metadata.tables["events"].columns.keys()) == {
+        "event_id",
+        "route_id",
+        "event_type",
+        "version",
+        "occurred_at",
+        "source",
+        "correlation_id",
+        "direction",
+        "data",
+        "recorded_at",
+    }
+    assert set(Base.metadata.tables["logs"].columns.keys()) == {
+        "id",
+        "route_id",
+        "logged_at",
+        "level",
+        "operation",
+        "code",
+        "message",
+        "correlation_id",
+        "event_id",
+        "context",
+    }

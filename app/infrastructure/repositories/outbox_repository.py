@@ -1,72 +1,83 @@
-"""Implementación del repositorio para el patrón Transactional Outbox."""
+"""Implementación del repositorio para `outbox_events` (Transactional Outbox)."""
 
+import json
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.domain.ports.repositories import IOutboxRepository, OutboxRecord
-from app.infrastructure.db.orm_models import OutboxModel
+from app.infrastructure.db.orm_models import OutboxEventModel
+
+
+def _parse_message_json(payload_json: str) -> dict[str, Any]:
+    """Deserializa el sobre JSON para almacenarlo como `jsonb` en `outbox_events.message`."""
+    try:
+        parsed = json.loads(payload_json)
+        return parsed if isinstance(parsed, dict) else {"raw": parsed}
+    except ValueError:
+        return {"raw": payload_json}
 
 
 class SqlAlchemyOutboxRepository(IOutboxRepository):
-    """Adaptador de persistencia para outbox_eventos."""
+    """Adaptador de persistencia para la tabla `outbox_events`."""
 
     def __init__(self, session: Session) -> None:
         self.session = session
 
     def add(self, record: OutboxRecord) -> OutboxRecord:
-        """Agrega un nuevo evento a la tabla outbox dentro de la transacción activa."""
+        """Agrega un evento saliente en `outbox_events` dentro de la transacción activa."""
         self.session.add(
-            OutboxModel(
-                id=record.id,
-                evento_id=record.evento_id,
-                tipo_evento=record.tipo_evento,
+            OutboxEventModel(
+                event_id=record.evento_id,
+                route_id=record.route_id,
+                event_type=record.tipo_evento,
                 routing_key=record.routing_key,
-                payload_json=record.payload_json,
-                estado=record.estado,
-                intentos=record.intentos,
+                message=_parse_message_json(record.payload_json),
+                publication_status=record.estado,
+                attempts=record.intentos,
             )
         )
         return record
 
     def get_pending(self, limit: int = 50) -> list[OutboxRecord]:
-        """Obtiene los eventos pendientes de despacho."""
+        """Obtiene eventos en estado `PENDING` ordenados cronológicamente."""
         stmt = (
-            select(OutboxModel)
-            .where(OutboxModel.estado == "PENDIENTE")
-            .order_by(OutboxModel.created_at)
+            select(OutboxEventModel)
+            .where(OutboxEventModel.publication_status == "PENDING")
+            .order_by(OutboxEventModel.created_at)
             .limit(limit)
         )
         models = self.session.execute(stmt).scalars().all()
         return [
             OutboxRecord(
-                id=m.id,
-                evento_id=m.evento_id,
-                tipo_evento=m.tipo_evento,
+                evento_id=str(m.event_id),
+                route_id=str(m.route_id) if m.route_id is not None else None,
+                tipo_evento=m.event_type,
                 routing_key=m.routing_key,
-                payload_json=m.payload_json,
-                estado=m.estado,
-                intentos=m.intentos,
+                payload_json=json.dumps(m.message, ensure_ascii=False),
+                estado=m.publication_status,
+                intentos=m.attempts,
                 created_at=m.created_at,
-                sent_at=m.sent_at,
+                published_at=m.published_at,
             )
             for m in models
         ]
 
-    def mark_published(self, record_id: str) -> None:
-        """Marca el evento outbox como PUBLICADO."""
-        model = self.session.get(OutboxModel, record_id)
+    def mark_published(self, event_id: str) -> None:
+        """Marca el evento como `PUBLISHED` y registra `published_at` en UTC."""
+        model = self.session.get(OutboxEventModel, event_id)
         if model:
-            model.estado = "PUBLICADO"
-            model.sent_at = datetime.now(UTC)
+            model.publication_status = "PUBLISHED"
+            model.published_at = datetime.now(UTC)
             self.session.commit()
 
-    def mark_failed(self, record_id: str) -> None:
-        """Incrementa los intentos de despacho ante fallo transitorio."""
-        model = self.session.get(OutboxModel, record_id)
+    def mark_failed(self, event_id: str) -> None:
+        """Incrementa `attempts` y marca `FAILED` si alcanza el umbral de reintentos."""
+        model = self.session.get(OutboxEventModel, event_id)
         if model:
-            model.intentos += 1
-            if model.intentos >= 5:
-                model.estado = "FALLIDO"
+            model.attempts += 1
+            if model.attempts >= 5:
+                model.publication_status = "FAILED"
             self.session.commit()

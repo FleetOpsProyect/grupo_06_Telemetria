@@ -270,8 +270,15 @@ def test_lifespan_arranca_workers_si_hay_mensajeria(
 ) -> None:
     monkeypatch.setattr(settings, "messaging_workers_enabled", True)
     started: list[str] = []
-    monkeypatch.setattr(MessagingWorkers, "start", lambda self: started.append("start"))
-    monkeypatch.setattr(MessagingWorkers, "stop", lambda self, timeout=25.0: started.append("stop"))
+
+    def fake_start(self: MessagingWorkers) -> None:
+        started.append("start")
+
+    def fake_stop(self: MessagingWorkers, timeout: float = 25.0) -> None:
+        started.append("stop")
+
+    monkeypatch.setattr(MessagingWorkers, "start", fake_start)
+    monkeypatch.setattr(MessagingWorkers, "stop", fake_stop)
     with TestClient(app):
         pass
     assert started == ["start", "stop"]

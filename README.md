@@ -118,13 +118,14 @@ pytest --cov=app --cov-report=term-missing
 
 ## Modelo de datos y mensajería (AWS SNS/SQS)
 
-### Tablas PostgreSQL
+### Tablas PostgreSQL (5 tablas del modelo relacional)
 | Tabla | Propósito |
 | :--- | :--- |
-| `rutas` | Historial inmutable de recorridos (`EN_CURSO`, `FINALIZADA`, `INTERRUMPIDA`) con índices compuestos |
-| `outbox_eventos` | Patrón **Transactional Outbox** para despacho confiable hacia AWS SNS |
-| `eventos_procesados` | Deduplicación idempotente (**Idempotent Consumer**) para eventos consumidos desde SQS |
-| `planes_viaje` | Planes geodésicos opcionales recibidos para estimación de interrupciones |
+| `routes` | Historial inmutable de recorridos (`IN_PROGRESS`, `COMPLETED`, `INTERRUPTED`) con índices compuestos |
+| `outbox_events` | Patrón **Transactional Outbox** (`PENDING` / `PUBLISHED` / `FAILED`) hacia AWS SNS |
+| `processed_events` | Deduplicación idempotente (**Idempotent Consumer**) para eventos consumidos desde SQS |
+| `events` | Bitácora auditable de eventos entrantes (`INCOMING`) y salientes (`OUTGOING`) |
+| `logs` | Auditoría estructurada de operaciones, resultados y errores (`DEBUG`, `INFO`, `WARN`, `ERROR`) |
 
 ### Eventos AWS SNS/SQS (DAS v3 §10.1)
 | Evento | Dirección | Canal | `routing_key` |

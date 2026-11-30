@@ -1,6 +1,5 @@
 """Tests de integración HU-01: POST /route/start con SQLite en memoria."""
 
-import json
 from collections.abc import Generator
 
 import jwt
@@ -12,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.exceptions import CircuitBreakerOpenError
 from app.domain.ports.external_services import AssignmentSnapshot, IAssignmentsClient
-from app.infrastructure.db.orm_models import OutboxModel, RouteModel
+from app.infrastructure.db.orm_models import EventModel, LogModel, OutboxEventModel, RouteModel
 from app.main import app
 from app.presentation.dependencies import get_assignments_client
 
@@ -88,13 +87,24 @@ def test_deja_route_started_event_pendiente_en_outbox(
     client: TestClient, fake_assignments: FakeAssignmentsClient, db_session: Session
 ) -> None:
     response = client.post(URL, json={"asignacion_id": "asig-outbox"}, headers=_driver_headers())
+    route_id = response.json()["id"]
 
-    outbox = db_session.execute(select(OutboxModel)).scalars().all()
+    outbox = db_session.execute(select(OutboxEventModel)).scalars().all()
     assert len(outbox) == 1
-    assert outbox[0].tipo_evento == "route_started_event"
+    assert outbox[0].route_id == route_id
+    assert outbox[0].event_type == "route_started_event"
     assert outbox[0].routing_key == "telemetria.ruta.iniciada"
-    assert outbox[0].estado == "PENDIENTE"
-    assert json.loads(outbox[0].payload_json)["payload"]["ruta_id"] == response.json()["id"]
+    assert outbox[0].publication_status == "PENDING"
+    assert outbox[0].message["payload"]["ruta_id"] == route_id
+
+    events = db_session.execute(select(EventModel)).scalars().all()
+    assert len(events) == 1
+    assert events[0].event_id == outbox[0].event_id
+    assert events[0].route_id == route_id
+    assert events[0].direction == "OUTGOING"
+
+    logs = db_session.execute(select(LogModel)).scalars().all()
+    assert any(log.code == "ROUTE_STARTED" and log.route_id == route_id for log in logs)
 
 
 def test_ignora_coordenadas_enviadas_por_el_cliente(
@@ -198,4 +208,4 @@ def test_503_dependencia_no_disponible_sin_persistir(
 
     assert response.status_code == 503
     assert response.json()["codigo"] == "DEPENDENCIA_NO_DISPONIBLE"
-    assert db_session.execute(select(OutboxModel)).first() is None
+    assert db_session.execute(select(OutboxEventModel)).first() is None

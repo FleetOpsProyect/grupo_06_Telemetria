@@ -1,6 +1,7 @@
-"""Servicio de aplicación para consultas de rutas (HU-02 y HU-05)."""
+"""Servicio de aplicación para consultas de rutas con auditoría en `logs` (HU-02 y HU-05)."""
 
 import re
+from typing import Any
 
 from app.application.dtos.common import PaginatedResponse
 from app.application.dtos.route_query import RouteDetailDTO, RouteSummaryDTO
@@ -10,9 +11,9 @@ from app.core.exceptions import (
     ForbiddenError,
     ValidationError,
 )
-from app.core.logging import logger
+from app.core.logging import correlation_id_ctx, logger
 from app.domain.models.route import RouteStatus
-from app.domain.ports.repositories import IRouteRepository
+from app.domain.ports.repositories import AuditLogRecord, IAuditLogRepository, IRouteRepository
 
 _ASSIGNMENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
@@ -20,8 +21,36 @@ _ASSIGNMENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 class RouteService:
     """Orquesta las consultas paginadas, por ID y por asignación del conductor."""
 
-    def __init__(self, route_repo: IRouteRepository) -> None:
+    def __init__(
+        self,
+        route_repo: IRouteRepository,
+        audit_log_repo: IAuditLogRepository | None = None,
+    ) -> None:
         self.route_repo = route_repo
+        self.audit_log_repo = audit_log_repo
+
+    def _audit(
+        self,
+        level: str,
+        operation: str,
+        code: str,
+        message: str,
+        *,
+        route_id: str | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> None:
+        if self.audit_log_repo is not None:
+            self.audit_log_repo.record(
+                AuditLogRecord(
+                    level=level,
+                    operation=operation,
+                    code=code,
+                    message=message,
+                    route_id=route_id,
+                    correlation_id=correlation_id_ctx.get(),
+                    context=context,
+                )
+            )
 
     def list_routes(
         self,
@@ -56,6 +85,20 @@ class RouteService:
         except DatabaseUnavailableError as exc:
             logger.error(f"Error de persistencia al listar rutas: {exc}")
             raise
+
+        self._audit(
+            "INFO",
+            "GET /route",
+            "ROUTES_LISTED",
+            f"Consulta de rutas completada (total={total})",
+            context={
+                "total": total,
+                "page": page,
+                "size": size,
+                "conductor_id": conductor_id,
+                "estado": estado.value if estado else None,
+            },
+        )
         return PaginatedResponse[RouteSummaryDTO](
             contenido=[RouteSummaryDTO.from_domain(r) for r in routes],
             page=page,
@@ -67,9 +110,23 @@ class RouteService:
         """Consulta el detalle completo de una ruta por su identificador (HU-05)."""
         route = self.route_repo.get_by_id(route_id)
         if not route:
-            raise EntityNotFoundError(
-                f"No existe una ruta con id {route_id}", code="RUTA_NO_ENCONTRADA"
+            msg = f"No existe una ruta con id {route_id}"
+            self._audit(
+                "WARN",
+                "GET /route/{id}",
+                "RUTA_NO_ENCONTRADA",
+                msg,
+                context={"route_id": route_id},
             )
+            raise EntityNotFoundError(msg, code="RUTA_NO_ENCONTRADA")
+
+        self._audit(
+            "INFO",
+            "GET /route/{id}",
+            "ROUTE_DETAIL_FOUND",
+            f"Detalle consultado para ruta {route.id}",
+            route_id=route.id,
+        )
         return RouteDetailDTO.from_domain(route)
 
     def get_driver_route_by_assignment(
@@ -82,6 +139,7 @@ class RouteService:
         - Consulta únicamente la base de datos local (503 SERVICIO_NO_DISPONIBLE si falla).
         - Verifica existencia (404 RUTA_NO_ENCONTRADA) y propiedad Anti-IDOR (403 ACCESO_DENEGADO).
         """
+        operation = "GET /route/assignment/{asignacion_id}"
         if not _ASSIGNMENT_ID_PATTERN.match(asignacion_id):
             raise ValidationError(
                 message="El campo asignacion_id tiene un formato inválido",
@@ -102,15 +160,37 @@ class RouteService:
             raise
 
         if route is None:
-            raise EntityNotFoundError(
-                f"No existe una ruta asociada a la asignación {asignacion_id}",
-                code="RUTA_NO_ENCONTRADA",
+            msg = f"No existe una ruta asociada a la asignación {asignacion_id}"
+            self._audit(
+                "WARN",
+                operation,
+                "RUTA_NO_ENCONTRADA",
+                msg,
+                context={"asignacion_id": asignacion_id, "conductor_id": conductor_id},
             )
+            raise EntityNotFoundError(msg, code="RUTA_NO_ENCONTRADA")
 
         if route.conductor_id != conductor_id:
-            raise ForbiddenError(
-                "No tiene permisos para consultar rutas de otro conductor",
-                code="ACCESO_DENEGADO",
+            msg = "No tiene permisos para consultar rutas de otro conductor"
+            self._audit(
+                "WARN",
+                operation,
+                "ACCESO_DENEGADO",
+                msg,
+                route_id=route.id,
+                context={
+                    "asignacion_id": asignacion_id,
+                    "requester_driver_id": conductor_id,
+                },
             )
+            raise ForbiddenError(msg, code="ACCESO_DENEGADO")
 
+        self._audit(
+            "INFO",
+            operation,
+            "DRIVER_ROUTE_FOUND",
+            f"Conductor {conductor_id} consultó ruta {route.id}",
+            route_id=route.id,
+            context={"asignacion_id": asignacion_id, "estado": route.estado.value},
+        )
         return RouteDetailDTO.from_domain(route)

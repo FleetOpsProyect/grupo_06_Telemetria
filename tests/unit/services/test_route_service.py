@@ -91,7 +91,8 @@ def test_evento_ruta_iniciada_tiene_sobre_estandar_y_datos(mocks: dict[str, Magi
     record: OutboxRecord = mocks["outbox_repo"].add.call_args.args[0]
     assert record.routing_key == ROUTE_STARTED_ROUTING_KEY
     assert record.tipo_evento == ROUTE_STARTED_EVENT
-    assert record.estado == "PENDIENTE"
+    assert record.estado == "PENDING"
+    assert record.route_id == result.id
     envelope = json.loads(record.payload_json)
     assert envelope["evento_id"] == record.evento_id
     assert envelope["origen"] == "fleetops-telemetria"

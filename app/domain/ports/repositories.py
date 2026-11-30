@@ -1,25 +1,64 @@
-"""Puertos e interfaces abstractas para la persistencia del dominio."""
+"""Puertos e interfaces abstractas para la persistencia de las 5 tablas del dominio."""
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
 
 from app.domain.models.route import Route, RouteStatus
 
 
 @dataclass
 class OutboxRecord:
-    """Registro de evento transaccional en outbox_eventos."""
+    """Registro transaccional en la tabla `outbox_events`."""
 
-    id: str
     evento_id: str
     tipo_evento: str
     routing_key: str
     payload_json: str
-    estado: str = "PENDIENTE"
+    route_id: str | None = None
+    estado: str = "PENDING"
     intentos: int = 0
     created_at: datetime | None = None
-    sent_at: datetime | None = None
+    published_at: datetime | None = None
+
+    @property
+    def id(self) -> str:
+        """Clave primaria del registro outbox (`event_id`)."""
+        return self.evento_id
+
+
+@dataclass
+class EventLogRecord:
+    """Registro auditable de evento entrante o saliente en la tabla `events`."""
+
+    event_id: str
+    event_type: str
+    version: str
+    occurred_at: datetime
+    source: str
+    direction: str  # "INCOMING" | "OUTGOING"
+    data: dict[str, Any]
+    route_id: str | None = None
+    correlation_id: str | None = None
+    recorded_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
+@dataclass
+class AuditLogRecord:
+    """Registro de auditoría de operación/error en la tabla `logs`."""
+
+    level: str  # "DEBUG" | "INFO" | "WARN" | "ERROR"
+    operation: str
+    message: str
+    code: str | None = None
+    route_id: str | None = None
+    correlation_id: str | None = None
+    event_id: str | None = None
+    context: dict[str, Any] | None = None
+    id: str = field(default_factory=lambda: str(uuid4()))
+    logged_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 class IUnitOfWork(ABC):
@@ -35,7 +74,7 @@ class IUnitOfWork(ABC):
 
 
 class IRouteRepository(ABC):
-    """Puerto para el repositorio de rutas operativas."""
+    """Puerto para el repositorio de rutas (`routes`)."""
 
     @abstractmethod
     def add(self, route: Route) -> Route:
@@ -51,14 +90,11 @@ class IRouteRepository(ABC):
 
     @abstractmethod
     def get_active_route_by_asignacion(self, asignacion_id: str) -> Route | None:
-        """Busca la ruta activa (EN_CURSO) de una asignación."""
+        """Busca la ruta activa (EN_CURSO / IN_PROGRESS) de una asignación."""
 
     @abstractmethod
     def finish(self, route: Route) -> bool:
-        """
-        Guarda el cierre (FINALIZADA o INTERRUMPIDA, hora_fin, destino y distancia) solo si
-        la ruta sigue EN_CURSO en la BD. Retorna False si otra petición la cerró primero.
-        """
+        """Guarda el cierre condicional (solo si sigue IN_PROGRESS) en `routes`."""
 
     @abstractmethod
     def list_routes(
@@ -76,27 +112,27 @@ class IRouteRepository(ABC):
 
 
 class IOutboxRepository(ABC):
-    """Puerto para el repositorio del patrón Transactional Outbox."""
+    """Puerto para el repositorio del patrón Transactional Outbox (`outbox_events`)."""
 
     @abstractmethod
     def add(self, record: OutboxRecord) -> OutboxRecord:
-        """Agrega un nuevo evento a la tabla outbox dentro de la transacción activa."""
+        """Guarda un evento en `outbox_events` dentro de la transacción activa."""
 
     @abstractmethod
     def get_pending(self, limit: int = 50) -> list[OutboxRecord]:
-        """Obtiene eventos pendientes para su publicación en el broker."""
+        """Obtiene eventos en estado `PENDING` para publicación en AWS SNS."""
 
     @abstractmethod
-    def mark_published(self, record_id: str) -> None:
-        """Marca un evento como publicado exitosamente."""
+    def mark_published(self, event_id: str) -> None:
+        """Marca el evento outbox como `PUBLISHED` y fija `published_at`."""
 
     @abstractmethod
-    def mark_failed(self, record_id: str) -> None:
-        """Incrementa el contador de fallos de un evento outbox."""
+    def mark_failed(self, event_id: str) -> None:
+        """Incrementa `attempts` y marca `FAILED` tras exceder el límite de reintentos."""
 
 
 class IProcessedEventRepository(ABC):
-    """Puerto para el control de deduplicación de eventos (Idempotent Consumer)."""
+    """Puerto para deduplicación idempotente (`processed_events`)."""
 
     @abstractmethod
     def is_processed(self, evento_id: str) -> bool:
@@ -104,4 +140,24 @@ class IProcessedEventRepository(ABC):
 
     @abstractmethod
     def mark_processed(self, evento_id: str, tipo_evento: str) -> None:
-        """Registra un evento_id en la base de datos para garantizar idempotencia."""
+        """Registra un `event_id` en `processed_events`."""
+
+
+class IEventLogRepository(ABC):
+    """Puerto para la bitácora de eventos entrantes y salientes (`events`)."""
+
+    @abstractmethod
+    def add(self, record: EventLogRecord) -> EventLogRecord:
+        """Registra un evento en `events` dentro de la transacción activa."""
+
+
+class IAuditLogRepository(ABC):
+    """Puerto para la bitácora de auditoría operacional (`logs`)."""
+
+    @abstractmethod
+    def add(self, record: AuditLogRecord) -> AuditLogRecord:
+        """Registra un log en `logs` dentro de la transacción activa."""
+
+    @abstractmethod
+    def record(self, record: AuditLogRecord) -> None:
+        """Persiste un log de auditoría de forma independiente (ej. en lecturas o errores)."""
