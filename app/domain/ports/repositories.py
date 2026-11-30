@@ -38,12 +38,8 @@ class IRouteRepository(ABC):
     """Puerto para el repositorio de rutas operativas."""
 
     @abstractmethod
-    def save(self, route: Route) -> Route:
-        """Persiste o actualiza una ruta en la base de datos."""
-
-    @abstractmethod
     def add(self, route: Route) -> Route:
-        """Agrega una nueva ruta a la base de datos."""
+        """Agrega una nueva ruta a la base de datos dentro de la transacción activa."""
 
     @abstractmethod
     def get_by_id(self, route_id: str) -> Route | None:
@@ -60,8 +56,8 @@ class IRouteRepository(ABC):
     @abstractmethod
     def finish(self, route: Route) -> bool:
         """
-        Guarda el cierre (FINALIZADA, hora_fin, destino y distancia) solo si la ruta sigue
-        EN_CURSO en la BD. Retorna False si otra petición la cerró primero.
+        Guarda el cierre (FINALIZADA o INTERRUMPIDA, hora_fin, destino y distancia) solo si
+        la ruta sigue EN_CURSO en la BD. Retorna False si otra petición la cerró primero.
         """
 
     @abstractmethod
@@ -83,12 +79,8 @@ class IOutboxRepository(ABC):
     """Puerto para el repositorio del patrón Transactional Outbox."""
 
     @abstractmethod
-    def save(self, record: OutboxRecord) -> OutboxRecord:
-        """Guarda un evento en la tabla outbox dentro de la transacción activa."""
-
-    @abstractmethod
     def add(self, record: OutboxRecord) -> OutboxRecord:
-        """Agrega un nuevo evento a la tabla outbox."""
+        """Agrega un nuevo evento a la tabla outbox dentro de la transacción activa."""
 
     @abstractmethod
     def get_pending(self, limit: int = 50) -> list[OutboxRecord]:

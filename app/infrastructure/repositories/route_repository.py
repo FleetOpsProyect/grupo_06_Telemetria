@@ -7,18 +7,9 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import DatabaseUnavailableError, DuplicateEntityError
-from app.domain.models.route import Coordinate, Route, RouteStatus
+from app.domain.models.route import Coordinate, Route, RouteStatus, ensure_utc_optional
 from app.domain.ports.repositories import IRouteRepository
 from app.infrastructure.db.orm_models import RouteModel
-
-
-def _as_utc(value: datetime | None) -> datetime | None:
-    """Normaliza a UTC: SQLite devuelve fechas sin zona y PostgreSQL devuelve fechas con zona."""
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 class SqlAlchemyRouteRepository(IRouteRepository):
@@ -35,8 +26,8 @@ class SqlAlchemyRouteRepository(IRouteRepository):
             vehiculo_id=model.vehiculo_id,
             conductor_id=model.conductor_id,
             estado=RouteStatus(model.estado),
-            hora_inicio=_as_utc(model.hora_inicio),
-            hora_fin=_as_utc(model.hora_fin),
+            hora_inicio=ensure_utc_optional(model.hora_inicio),
+            hora_fin=ensure_utc_optional(model.hora_fin),
             origen=Coordinate(
                 latitud=float(model.latitud_origen), longitud=float(model.longitud_origen)
             ),
@@ -55,7 +46,7 @@ class SqlAlchemyRouteRepository(IRouteRepository):
         )
 
     def add(self, route: Route) -> Route:
-        """Agrega una nueva ruta a la base de datos dentro de la transaccion activa"""
+        """Agrega una nueva ruta a la base de datos dentro de la transacción activa."""
         try:
             self.session.add(
                 RouteModel(
@@ -70,7 +61,7 @@ class SqlAlchemyRouteRepository(IRouteRepository):
                     longitud_origen=route.origen.longitud,
                 )
             )
-            self.session.flush()  # Detectar errores de integridad
+            self.session.flush()
             return route
         except IntegrityError as e:
             self.session.rollback()
@@ -80,34 +71,6 @@ class SqlAlchemyRouteRepository(IRouteRepository):
         except SQLAlchemyError as e:
             self.session.rollback()
             raise DatabaseUnavailableError(f"Error al agregar ruta: {e}") from e
-
-    def save(self, route: Route) -> Route:
-        """Inserta o actualiza una ruta en la base de datos dentro de la transacción activa."""
-        try:
-            model = self.session.get(RouteModel, route.id)
-            if not model:
-                model = RouteModel(
-                    id=route.id,
-                    asignacion_id=route.asignacion_id,
-                    vehiculo_id=route.vehiculo_id,
-                    conductor_id=route.conductor_id,
-                    estado=route.estado.value,
-                    hora_inicio=route.hora_inicio,
-                    hora_fin=route.hora_fin,
-                    latitud_origen=route.origen.latitud,
-                    longitud_origen=route.origen.longitud,
-                )
-                self.session.add(model)
-            else:
-                model.estado = route.estado.value
-                model.hora_fin = route.hora_fin
-
-            self.session.commit()
-            self.session.refresh(model)
-            return self._to_domain(model)
-        except Exception as e:
-            self.session.rollback()
-            raise DatabaseUnavailableError(f"Error al persistir ruta: {e}") from e
 
     def get_by_id(self, route_id: str) -> Route | None:
         """Busca una ruta por su clave primaria."""
@@ -141,7 +104,7 @@ class SqlAlchemyRouteRepository(IRouteRepository):
     def finish(self, route: Route) -> bool:
         """UPDATE condicional (WHERE estado = EN_CURSO): evita cerrar dos veces la misma ruta."""
         if route.destino is None:
-            raise ValueError("La ruta finalizada debe tener destino")
+            raise ValueError("La ruta cerrada debe tener destino")
         try:
             stmt = (
                 update(RouteModel)

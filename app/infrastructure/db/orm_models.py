@@ -22,7 +22,7 @@ class RouteModel(Base):
     hora_inicio: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     hora_fin: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     latitud_origen: Mapped[float] = mapped_column(
-        Numeric(10, 6, asdecimal=False), nullable=False, default=-3.4516
+        Numeric(10, 6, asdecimal=False), nullable=False, default=3.4516
     )
     longitud_origen: Mapped[float] = mapped_column(
         Numeric(10, 6, asdecimal=False), nullable=False, default=-76.5320

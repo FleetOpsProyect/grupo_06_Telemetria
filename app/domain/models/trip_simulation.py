@@ -1,12 +1,12 @@
-"""Simulación geoespacial del cierre de ruta (HU-03): destino simulado y Haversine."""
+"""Simulación geoespacial del cierre de ruta (HU-03 y HU-04): destino simulado y Haversine."""
 
+import math
 import random
 from datetime import datetime
-from math import asin, atan2, cos, degrees, radians, sin
+from math import asin, atan2, cos, degrees, sin
 
 from app.domain.models.route import Coordinate
 from app.domain.models.travel_plan import EARTH_RADIUS_KM
-from app.domain.models.travel_plan import Coordinate as GeoPoint
 
 MIN_SIMULATED_KM = 5.0
 MAX_SIMULATED_KM = 25.0
@@ -16,20 +16,18 @@ MIN_DISTANCE_KM = 0.50
 
 def haversine_km(origen: Coordinate, destino: Coordinate) -> float:
     """Distancia sobre la superficie terrestre (Haversine, R = 6371.0 km)."""
-    a = GeoPoint(origen.latitud, origen.longitud)
-    b = GeoPoint(destino.latitud, destino.longitud)
-    return a.angular_distance_to(b) * EARTH_RADIUS_KM
+    return origen.angular_distance_to(destino) * EARTH_RADIUS_KM
 
 
 def random_destination(origen: Coordinate, rng: random.Random) -> Coordinate:
     """
     Simula el destino sin GPS: un punto a una distancia aleatoria de 5 a 25 km del origen,
-    en una dirección aleatoria (equivale a sumar un delta en latitud y longitud).
+    en una dirección aleatoria.
     """
     distance_km = rng.uniform(MIN_SIMULATED_KM, MAX_SIMULATED_KM)
-    bearing = rng.uniform(0.0, 2.0 * 3.141592653589793)
+    bearing = rng.uniform(0.0, 2.0 * math.pi)
     angle = distance_km / EARTH_RADIUS_KM
-    lat1, lon1 = radians(origen.latitud), radians(origen.longitud)
+    lat1, lon1 = origen.radians()
     lat2 = asin(sin(lat1) * cos(angle) + cos(lat1) * sin(angle) * cos(bearing))
     lon2 = lon1 + atan2(sin(bearing) * sin(angle) * cos(lat1), cos(angle) - sin(lat1) * sin(lat2))
     return Coordinate(

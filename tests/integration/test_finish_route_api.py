@@ -1,16 +1,18 @@
-"""Tests de integración HU-03: POST /api/v1/route con SQLite en memoria."""
+"""Tests de integración HU-03: POST /route con SQLite en memoria."""
 
 import json
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.exceptions import DatabaseUnavailableError
 from app.domain.models.route import Coordinate, Route, RouteStatus
 from app.domain.models.trip_simulation import haversine_km
@@ -21,6 +23,15 @@ from app.presentation.dependencies import get_route_repository
 
 URL = "/api/v1/route"
 DESTINO = {"destino_latitud": 3.4372, "destino_longitud": -76.5225}
+
+
+def _driver_headers(role: str = "CONDUCTOR") -> dict[str, str]:
+    token = jwt.encode(
+        {"sub": "cond-101", "role": role},
+        settings.jwt_secret_key,
+        algorithm=settings.jwt_algorithm,
+    )
+    return {"Authorization": f"Bearer {token}"}
 
 
 def _seed(db: Session, asignacion_id: str, *, hace: timedelta = timedelta(hours=2)) -> Route:
@@ -46,7 +57,9 @@ def test_200_con_destino_enviado_finaliza_y_guarda_el_cierre(
 ) -> None:
     route = _seed(db_session, "asig-ok")
 
-    response = client.post(URL, json={"asignacion_id": "asig-ok", **DESTINO})
+    response = client.post(
+        URL, json={"asignacion_id": "asig-ok", **DESTINO}, headers=_driver_headers()
+    )
 
     assert response.status_code == 200
     body = response.json()
@@ -68,7 +81,7 @@ def test_200_con_destino_enviado_finaliza_y_guarda_el_cierre(
 def test_200_sin_destino_simula_uno_a_5_25_km(client: TestClient, db_session: Session) -> None:
     _seed(db_session, "asig-sim")
 
-    response = client.post(URL, json={"asignacion_id": "asig-sim"})
+    response = client.post(URL, json={"asignacion_id": "asig-sim"}, headers=_driver_headers())
 
     assert response.status_code == 200
     assert 5.0 - 0.01 <= response.json()["distancia_recorrida_km"] <= 25.0 + 0.01
@@ -79,7 +92,9 @@ def test_viaje_de_menos_de_un_minuto_registra_0_50_km(
 ) -> None:
     _seed(db_session, "asig-corta", hace=timedelta(seconds=5))
 
-    response = client.post(URL, json={"asignacion_id": "asig-corta", **DESTINO})
+    response = client.post(
+        URL, json={"asignacion_id": "asig-corta", **DESTINO}, headers=_driver_headers()
+    )
 
     assert response.json()["distancia_recorrida_km"] == 0.50
 
@@ -89,7 +104,7 @@ def test_deja_route_completed_event_pendiente_en_outbox(
 ) -> None:
     route = _seed(db_session, "asig-evento")
 
-    client.post(URL, json={"asignacion_id": "asig-evento", **DESTINO})
+    client.post(URL, json={"asignacion_id": "asig-evento", **DESTINO}, headers=_driver_headers())
 
     outbox = db_session.execute(select(OutboxModel)).scalars().all()
     assert len(outbox) == 1
@@ -104,25 +119,41 @@ def test_deja_route_completed_event_pendiente_en_outbox(
 def test_tambien_responde_sin_prefijo_api_v1(client: TestClient, db_session: Session) -> None:
     _seed(db_session, "asig-sin-prefijo")
 
-    response = client.post("/route", json={"asignacion_id": "asig-sin-prefijo"})
+    response = client.post(
+        "/route", json={"asignacion_id": "asig-sin-prefijo"}, headers=_driver_headers()
+    )
 
     assert response.status_code == 200
 
 
 def test_get_posterior_muestra_la_ruta_finalizada(client: TestClient, db_session: Session) -> None:
     route = _seed(db_session, "asig-get")
-    client.post(URL, json={"asignacion_id": "asig-get"})
+    client.post(URL, json={"asignacion_id": "asig-get"}, headers=_driver_headers())
 
     response = client.get(f"/route/{route.id}")
 
     assert response.json()["estado"] == RouteStatus.FINALIZADA.value
 
 
+# ---------- Seguridad (401 / 403) ----------
+
+
+def test_401_sin_token_y_403_rol_no_conductor(client: TestClient) -> None:
+    assert client.post(URL, json={"asignacion_id": "asig-x"}).status_code == 401
+    wrong = client.post(
+        URL, json={"asignacion_id": "asig-x"}, headers=_driver_headers(role="ADMIN")
+    )
+    assert wrong.status_code == 403
+    assert wrong.json()["codigo"] == "ACCESO_DENEGADO"
+
+
 # ---------- 404 y 409 (criterio 2) ----------
 
 
 def test_404_si_no_hay_ruta_para_la_asignacion(client: TestClient) -> None:
-    response = client.post(URL, json={"asignacion_id": "asig-inexistente"})
+    response = client.post(
+        URL, json={"asignacion_id": "asig-inexistente"}, headers=_driver_headers()
+    )
 
     assert response.status_code == 404
     assert response.json()["codigo"] == "RUTA_NO_ENCONTRADA"
@@ -135,9 +166,14 @@ def test_409_si_la_ruta_ya_estaba_finalizada_y_no_duplica_evento(
     client: TestClient, db_session: Session
 ) -> None:
     _seed(db_session, "asig-doble")
-    assert client.post(URL, json={"asignacion_id": "asig-doble"}).status_code == 200
+    assert (
+        client.post(
+            URL, json={"asignacion_id": "asig-doble"}, headers=_driver_headers()
+        ).status_code
+        == 200
+    )
 
-    response = client.post(URL, json={"asignacion_id": "asig-doble"})
+    response = client.post(URL, json={"asignacion_id": "asig-doble"}, headers=_driver_headers())
 
     assert response.status_code == 409
     assert response.json()["codigo"] == "ESTADO_RUTA_INVALIDO"
@@ -157,7 +193,7 @@ def test_update_condicional_solo_deja_ganar_un_cierre(db_session: Session) -> No
 
 
 def test_400_si_falta_asignacion_id(client: TestClient) -> None:
-    response = client.post(URL, json={})
+    response = client.post(URL, json={}, headers=_driver_headers())
 
     assert response.status_code == 400
     assert response.json()["codigo"] == "DATOS_INVALIDOS"
@@ -165,7 +201,11 @@ def test_400_si_falta_asignacion_id(client: TestClient) -> None:
 
 
 def test_400_si_el_cuerpo_no_es_json(client: TestClient) -> None:
-    response = client.post(URL, content="{no es json", headers={"Content-Type": "application/json"})
+    response = client.post(
+        URL,
+        content="{no es json",
+        headers={**_driver_headers(), "Content-Type": "application/json"},
+    )
 
     assert response.status_code == 400
     assert response.json()["codigo"] == "JSON_INVALIDO"
@@ -178,7 +218,9 @@ def test_400_si_el_cuerpo_no_es_json(client: TestClient) -> None:
 def test_400_si_el_destino_es_incompleto_o_invalido(
     client: TestClient, extra: dict[str, float]
 ) -> None:
-    response = client.post(URL, json={"asignacion_id": "asig-x", **extra})
+    response = client.post(
+        URL, json={"asignacion_id": "asig-x", **extra}, headers=_driver_headers()
+    )
 
     assert response.status_code == 400
     assert response.json()["codigo"] == "DATOS_INVALIDOS"
@@ -203,7 +245,7 @@ def broken_db(client: TestClient, db_session: Session) -> Generator[None, None, 
 def test_503_si_la_bd_no_responde_y_no_emite_eventos(
     client: TestClient, db_session: Session
 ) -> None:
-    response = client.post(URL, json={"asignacion_id": "asig-503"})
+    response = client.post(URL, json={"asignacion_id": "asig-503"}, headers=_driver_headers())
 
     assert response.status_code == 503
     assert response.json()["codigo"] == "SERVICIO_NO_DISPONIBLE"

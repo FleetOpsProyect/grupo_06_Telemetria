@@ -18,7 +18,7 @@ from app.domain.models.events import (
     ROUTE_COMPLETED_ROUTING_KEY,
     route_completed_event,
 )
-from app.domain.models.route import Coordinate, Route
+from app.domain.models.route import Coordinate, Route, ensure_utc
 from app.domain.models.trip_simulation import random_destination, trip_distance_km
 from app.domain.ports.repositories import (
     IOutboxRepository,
@@ -30,13 +30,9 @@ from app.domain.ports.repositories import (
 ESTADO_INVALIDO_MSG = "La ruta no se encuentra en estado EN_CURSO para ser finalizada"
 
 
-def _utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
-
-
 class FinishRouteService:
     """
-    Orquesta el cierre de la ruta.
+    Orquesta el cierre de la ruta (HU-03).
 
     1. Busca la ruta de la asignación (404 RUTA_NO_ENCONTRADA) y valida EN_CURSO (409).
     2. Usa el destino enviado o lo simula a 5-25 km; calcula la distancia con Haversine.
@@ -86,8 +82,8 @@ class FinishRouteService:
         return RouteFinishedResponseDTO.from_domain(route)
 
     def _close(self, route: Route, dto: RouteFinishDTO) -> None:
-        hora_inicio = _utc(route.hora_inicio)
-        hora_fin = max(hora_inicio, _utc(self.clock()))
+        hora_inicio = ensure_utc(route.hora_inicio)
+        hora_fin = max(hora_inicio, ensure_utc(self.clock()))
         if dto.destino_latitud is not None and dto.destino_longitud is not None:
             destino = Coordinate(latitud=dto.destino_latitud, longitud=dto.destino_longitud)
         else:
@@ -108,7 +104,6 @@ class FinishRouteService:
         )
         try:
             if not self.route_repo.finish(route):
-                # Carrera: otra petición finalizó (o se interrumpió) la ruta primero.
                 self.unit_of_work.rollback()
                 logger.warning(f"Finalización concurrente rechazada para ruta {route.id}")
                 raise InvalidStateTransitionError(ESTADO_INVALIDO_MSG)

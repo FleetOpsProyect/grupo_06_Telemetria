@@ -1,14 +1,12 @@
 """Endpoint HU-01: el conductor inicia la ruta de su asignación (POST /route/start)."""
 
-from typing import Any
-
 from fastapi import APIRouter, Depends, status
 
 from app.application.dtos.common import ErrorResponse
 from app.application.dtos.route import RouteResponseDTO
 from app.application.dtos.route_start import RouteStartDTO
 from app.application.services.start_service import StartRouteService
-from app.core.security import verify_authorization
+from app.core.security import AuthenticatedUser, require_driver_authorization
 from app.presentation.dependencies import get_start_route_service
 
 router = APIRouter(prefix="/route", tags=["Rutas"])
@@ -23,6 +21,7 @@ router = APIRouter(prefix="/route", tags=["Rutas"])
         201: {"model": RouteResponseDTO, "description": "Ruta iniciada en estado EN_CURSO"},
         400: {"model": ErrorResponse, "description": "DATOS_INVALIDOS o JSON_INVALIDO"},
         401: {"model": ErrorResponse, "description": "NO_AUTENTICADO"},
+        403: {"model": ErrorResponse, "description": "ACCESO_DENEGADO"},
         404: {"model": ErrorResponse, "description": "ASIGNACION_NO_ENCONTRADA"},
         409: {"model": ErrorResponse, "description": "ASIGNACION_NO_PENDIENTE o RUTA_DUPLICADA"},
         503: {
@@ -34,10 +33,10 @@ router = APIRouter(prefix="/route", tags=["Rutas"])
 def start_route(
     dto: RouteStartDTO,
     service: StartRouteService = Depends(get_start_route_service),
-    _auth: dict[str, Any] = Depends(verify_authorization),
+    _driver: AuthenticatedUser = Depends(require_driver_authorization),
 ) -> RouteResponseDTO:
     """
     Valida la asignación contra el MS de Asignaciones, registra la ruta EN_CURSO con origen
-    en el Centro de Operaciones y deja el evento de inicio pendiente en outbox_eventos.
+    en el Centro de Operaciones y deja `route_started_event` pendiente en outbox_eventos.
     """
     return service.start_route(dto)

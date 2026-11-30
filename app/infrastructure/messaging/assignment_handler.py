@@ -1,4 +1,4 @@
-"""Entrada para el cuerpo JSON de un mensaje local o de una cola SQS."""
+"""Entrada para el cuerpo JSON de un mensaje local o de una cola SQS (HU-04)."""
 
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -7,7 +7,10 @@ from typing import Annotated
 from pydantic import Field, TypeAdapter
 from sqlalchemy.orm import Session
 
-from app.application.dtos.assignment_interrupted import AssignmentInterruptedEventDTO
+from app.application.dtos.assignment_interrupted import (
+    AssignmentInterruptedEventDTO,
+    SevereIncidentReportedEventDTO,
+)
 from app.application.dtos.travel_plan import TravelPlanEventDTO
 from app.application.services.assignment_message_service import process_assignment_event
 from app.infrastructure.repositories.assignment_message_store import (
@@ -15,7 +18,8 @@ from app.infrastructure.repositories.assignment_message_store import (
 )
 
 AssignmentMessage = Annotated[
-    TravelPlanEventDTO | AssignmentInterruptedEventDTO, Field(discriminator="tipo_evento")
+    TravelPlanEventDTO | AssignmentInterruptedEventDTO | SevereIncidentReportedEventDTO,
+    Field(discriminator="tipo_evento"),
 ]
 assignment_message_adapter: TypeAdapter[AssignmentMessage] = TypeAdapter(AssignmentMessage)
 

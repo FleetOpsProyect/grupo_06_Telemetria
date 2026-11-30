@@ -36,7 +36,8 @@ def _count(db_session: Session, model: type[RouteModel] | type[OutboxModel]) -> 
 def test_guarda_y_lee_origen_y_hora_inicio_en_utc(db_session: Session) -> None:
     repo = SqlAlchemyRouteRepository(db_session)
     route = _route("a1")
-    repo.save(route)
+    repo.add(route)
+    SqlAlchemyUnitOfWork(db_session).commit()
     db_session.expire_all()  # obliga a releer desde la BD y no desde memoria
 
     leida = repo.get_by_id("r1")

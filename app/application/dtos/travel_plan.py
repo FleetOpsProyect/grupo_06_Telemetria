@@ -1,29 +1,27 @@
-"""Contrato provisional para el plan publicado por Asignaciones."""
+"""Contrato del plan de viaje publicado por Asignaciones para estimar avance (HU-04)."""
 
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+from pydantic import ConfigDict, PositiveInt
 
 from app.application.dtos.assignment_interrupted import (
     AssignmentEventDTO,
     AssignmentInterruptedDataDTO,
 )
+from app.application.dtos.route import CoordinateDTO
 
 
-class CoordinateDTO(BaseModel):
-    """Coordenadas en grados decimales."""
+class StrictCoordinateDTO(CoordinateDTO):
+    """Coordenada con validación estricta (sin coerción implícita de strings)."""
 
     model_config = ConfigDict(strict=True)
 
-    latitud: Annotated[float, Field(ge=-90, le=90)]
-    longitud: Annotated[float, Field(ge=-180, le=180)]
-
 
 class TravelPlanDataDTO(AssignmentInterruptedDataDTO):
-    """Datos mínimos para estimar el avance de una ruta."""
+    """Datos mínimos para estimar el avance geodésico de una ruta."""
 
-    coordenada_origen: CoordinateDTO
-    coordenada_destino: CoordinateDTO
+    coordenada_origen: StrictCoordinateDTO
+    coordenada_destino: StrictCoordinateDTO
     duracion_estimada_segundos: PositiveInt
 
 

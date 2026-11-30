@@ -1,26 +1,22 @@
-"""Persistencia del flujo de mensajes de Asignaciones en una sesión compartida."""
+"""Persistencia del flujo de mensajes de interrupción en una sesión compartida (HU-04)."""
 
-from datetime import datetime
-
-from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import Insert as PostgresInsert
 from sqlalchemy.dialects.sqlite import Insert as SQLiteInsert
 from sqlalchemy.orm import Session
 
-from app.domain.models.route import Route, RouteStatus
-from app.domain.models.travel_plan import Coordinate, TravelPlan
+from app.domain.models.route import Coordinate, Route
+from app.domain.models.travel_plan import TravelPlan
 from app.domain.ports.repositories import OutboxRecord
 from app.infrastructure.db.orm_models import (
     OutboxModel,
     ProcessedEventModel,
-    RouteModel,
     TravelPlanModel,
 )
 from app.infrastructure.repositories.route_repository import SqlAlchemyRouteRepository
 
 
 class SqlAlchemyAssignmentMessageStore:
-    """Almacena planes, deduplicación, cierre y outbox sin confirmar por su cuenta."""
+    """Almacena planes, deduplicación, cierre parcial y outbox sin confirmar por su cuenta."""
 
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -49,10 +45,10 @@ class SqlAlchemyAssignmentMessageStore:
             self._insert(TravelPlanModel)
             .values(
                 asignacion_id=assignment_id,
-                latitud_origen=plan.origin.latitude,
-                longitud_origen=plan.origin.longitude,
-                latitud_destino=plan.destination.latitude,
-                longitud_destino=plan.destination.longitude,
+                latitud_origen=plan.origin.latitud,
+                longitud_origen=plan.origin.longitud,
+                latitud_destino=plan.destination.latitud,
+                longitud_destino=plan.destination.longitud,
                 duracion_estimada_segundos=plan.duration_seconds,
             )
             .on_conflict_do_nothing(index_elements=[TravelPlanModel.asignacion_id])
@@ -64,22 +60,16 @@ class SqlAlchemyAssignmentMessageStore:
         if model is None:
             return None
         return TravelPlan(
-            Coordinate(model.latitud_origen, model.longitud_origen),
-            Coordinate(model.latitud_destino, model.longitud_destino),
+            Coordinate(latitud=model.latitud_origen, longitud=model.longitud_origen),
+            Coordinate(latitud=model.latitud_destino, longitud=model.longitud_destino),
             model.duracion_estimada_segundos,
         )
 
     def get_active_route(self, assignment_id: str) -> Route | None:
         return SqlAlchemyRouteRepository(self.session).get_active_route_by_asignacion(assignment_id)
 
-    def close_active_route(self, route_id: str, finished_at: datetime) -> bool:
-        stmt = (
-            update(RouteModel)
-            .where(RouteModel.id == route_id, RouteModel.estado == RouteStatus.EN_CURSO.value)
-            .values(estado=RouteStatus.INTERRUMPIDA.value, hora_fin=finished_at)
-            .returning(RouteModel.id)
-        )
-        return self.session.execute(stmt).scalar_one_or_none() is not None
+    def close_active_route(self, route: Route) -> bool:
+        return SqlAlchemyRouteRepository(self.session).finish(route)
 
     def add_outbox(self, record: OutboxRecord) -> None:
         self.session.add(

@@ -30,7 +30,11 @@ from app.main import app
 from tests.integration.test_assignment_message_flow import START, message, plan_message
 
 REGION = "us-east-2"
-ENTRADA = ["PlanViajeAsignacionEvent", "AsignacionInterrumpidaEvent"]
+ENTRADA = [
+    "PlanViajeAsignacionEvent",
+    "AsignacionInterrumpidaEvent",
+    "severe_incident_reported_event",
+]
 
 
 @pytest.fixture
@@ -74,7 +78,7 @@ def aws(monkeypatch: pytest.MonkeyPatch) -> Generator[dict[str, Any], None, None
             )
 
         subscribe(queue_url, ENTRADA)
-        subscribe(vehiculos_url, ["RutaFinalizadaEvent"])
+        subscribe(vehiculos_url, ["route_completed_event"])
 
         monkeypatch.setattr(settings, "aws_region", REGION)
         monkeypatch.setattr(settings, "sns_topic_arn", topic_arn)
@@ -118,25 +122,26 @@ def test_flujo_completo_sqs_a_outbox_a_sns(aws: dict[str, Any], db_session: Sess
     assert consumer.poll_once(wait_time_seconds=0) == 1
 
     with Session(bind=db_session.get_bind()) as seed:
-        SqlAlchemyRouteRepository(seed).save(
+        SqlAlchemyRouteRepository(seed).add(
             Route("ruta-1", "asig-8472", "veh-1", "cond-1", hora_inicio=START)
         )
+        seed.commit()
     publish_as_asignaciones(aws, message("AsignacionInterrumpidaEvent", incidente_id="inc-1"))
     assert consumer.poll_once(wait_time_seconds=0) == 1
 
     route = SqlAlchemyRouteRepository(db_session).get_by_id("ruta-1")
     assert route is not None and route.estado == RouteStatus.INTERRUMPIDA
 
-    # El worker del outbox publica RutaFinalizadaEvent en SNS
+    # El worker del outbox publica route_completed_event en SNS
     sent = dispatch_pending_outbox_events(
         SqlAlchemyOutboxRepository(db_session), SnsEventPublisher()
     )
     assert sent == 1
 
-    # Solo la cola suscrita a RutaFinalizadaEvent lo recibe (filtro por tipo_evento)
+    # Solo la cola suscrita a route_completed_event lo recibe (filtro por tipo_evento)
     received = aws["sqs"].receive_message(QueueUrl=aws["vehiculos_url"], WaitTimeSeconds=0)
     body = json.loads(unwrap_sns_envelope(received["Messages"][0]["Body"]))
-    assert body["tipo_evento"] == "RutaFinalizadaEvent"
+    assert body["tipo_evento"] == "route_completed_event"
     own = aws["sqs"].receive_message(QueueUrl=aws["queue_url"], WaitTimeSeconds=0)
     assert "Messages" not in own
 
@@ -145,9 +150,10 @@ def test_mensaje_que_falla_no_se_borra(aws: dict[str, Any], db_session: Session)
     consumer = SqsAssignmentConsumer(sessionmaker(bind=db_session.get_bind()), client=aws["sqs"])
     # Interrupción con ruta activa y sin plan: error recuperable, debe quedar en la cola
     with Session(bind=db_session.get_bind()) as seed:
-        SqlAlchemyRouteRepository(seed).save(
+        SqlAlchemyRouteRepository(seed).add(
             Route("ruta-2", "asig-8472", "veh-1", "cond-1", hora_inicio=START)
         )
+        seed.commit()
     publish_as_asignaciones(aws, message("AsignacionInterrumpidaEvent"))
     assert consumer.poll_once(wait_time_seconds=0) == 0
 
@@ -189,6 +195,7 @@ def test_health_falla_en_produccion_sin_mensajeria(
     monkeypatch.setattr(settings, "environment", "production")
     response = client.get("/health")
     assert response.status_code == 503
+    assert response.json()["codigo"] == "SERVICIO_DEGRADADO"
 
 
 def _wait_until(condition: Any, timeout: float = 10.0) -> bool:
@@ -205,9 +212,10 @@ def test_workers_consumen_cola_y_publican_outbox(aws: dict[str, Any], db_session
     factory = sessionmaker(bind=db_session.get_bind())
     workers = MessagingWorkers(factory)
     with Session(bind=db_session.get_bind()) as seed:
-        SqlAlchemyRouteRepository(seed).save(
+        SqlAlchemyRouteRepository(seed).add(
             Route("ruta-3", "asig-8472", "veh-1", "cond-1", hora_inicio=START)
         )
+        seed.commit()
 
     publish_as_asignaciones(aws, plan_message())
     assert workers.consumer.poll_once(wait_time_seconds=0) == 1
@@ -219,7 +227,7 @@ def test_workers_consumen_cola_y_publican_outbox(aws: dict[str, Any], db_session
 
     received = aws["sqs"].receive_message(QueueUrl=aws["vehiculos_url"], WaitTimeSeconds=0)
     body = json.loads(unwrap_sns_envelope(received["Messages"][0]["Body"]))
-    assert body["tipo_evento"] == "RutaFinalizadaEvent"
+    assert body["tipo_evento"] == "route_completed_event"
 
 
 def test_hilos_de_workers_arrancan_se_recuperan_y_se_detienen(

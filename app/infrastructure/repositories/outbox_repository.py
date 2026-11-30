@@ -30,21 +30,6 @@ class SqlAlchemyOutboxRepository(IOutboxRepository):
         )
         return record
 
-    def save(self, record: OutboxRecord) -> OutboxRecord:
-        """Inserta un evento outbox en la transacción de base de datos."""
-        model = OutboxModel(
-            id=record.id,
-            evento_id=record.evento_id,
-            tipo_evento=record.tipo_evento,
-            routing_key=record.routing_key,
-            payload_json=record.payload_json,
-            estado=record.estado,
-            intentos=record.intentos,
-        )
-        self.session.add(model)
-        self.session.commit()
-        return record
-
     def get_pending(self, limit: int = 50) -> list[OutboxRecord]:
         """Obtiene los eventos pendientes de despacho."""
         stmt = (

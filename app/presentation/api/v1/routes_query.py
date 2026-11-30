@@ -6,11 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, status
 
 from app.application.dtos.common import ErrorResponse, PaginatedResponse
-from app.application.dtos.route_query import (
-    DriverAssignmentRouteDTO,
-    RouteDetailDTO,
-    RouteSummaryDTO,
-)
+from app.application.dtos.route_query import RouteDetailDTO, RouteSummaryDTO
 from app.application.services.route_service import RouteService
 from app.core.security import (
     AuthenticatedUser,
@@ -68,11 +64,11 @@ def listar_rutas(
 
 @router.get(
     "/assignment/{asignacion_id}",
-    response_model=DriverAssignmentRouteDTO,
+    response_model=RouteDetailDTO,
     status_code=status.HTTP_200_OK,
     summary="Consultar ruta activa o histórica por asignación del conductor (HU-02)",
     responses={
-        200: {"model": DriverAssignmentRouteDTO, "description": "Ruta encontrada"},
+        200: {"model": RouteDetailDTO, "description": "Ruta encontrada"},
         400: {"model": ErrorResponse, "description": "DATOS_INVALIDOS"},
         401: {"model": ErrorResponse, "description": "NO_AUTENTICADO"},
         403: {"model": ErrorResponse, "description": "ACCESO_DENEGADO"},
@@ -84,7 +80,7 @@ def obtener_ruta_por_asignacion(
     asignacion_id: str,
     service: RouteService = Depends(get_route_service),
     driver: AuthenticatedUser = Depends(require_driver_authorization),
-) -> DriverAssignmentRouteDTO:
+) -> RouteDetailDTO:
     """
     Consulta de solo lectura sobre la base de datos local para la asignación del conductor.
 
@@ -113,5 +109,5 @@ def obtener_ruta_detalle(
     service: RouteService = Depends(get_route_service),
     _auth: dict[str, Any] = Depends(verify_authorization),
 ) -> RouteDetailDTO:
-    """Retorna ruta incluyendo origen y destino."""
+    """Retorna el detalle completo de la ruta incluyendo origen y destino (DAS v3 §2.7)."""
     return service.get_route_detail(route_id)

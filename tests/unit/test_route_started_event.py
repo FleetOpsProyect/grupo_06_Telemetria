@@ -1,13 +1,12 @@
-"""Tests del contenido de RutaIniciadaEvent (HU-01, criterio 6)"""
+"""Tests del contenido de route_started_event (HU-01, criterio 6, DAS v3 §3.5)."""
 
 import json
-from dataclasses import asdict
 
 from app.domain.models.events import (
+    EVENT_SOURCE,
     ROUTE_STARTED_EVENT,
     ROUTE_STARTED_ROUTING_KEY,
-    EventEnvelope,
-    route_started_data,
+    route_started_event,
 )
 from app.domain.models.route import Coordinate, Route
 
@@ -23,32 +22,23 @@ def _route() -> Route:
     )
 
 
-def test_datos_contienen_ids_estado_y_origen() -> None:
+def test_sobre_estandar_route_started_event_cumple_contrato_das_v3() -> None:
     route = _route()
 
-    datos = route_started_data(route)
+    event = route_started_event(route)
+    parsed = json.loads(json.dumps(event))
 
-    assert datos["ruta_id"] == "r1"
-    assert datos["asignacion_id"] == "a1"
-    assert datos["vehiculo_id"] == "v1"
-    assert datos["conductor_id"] == "c1"
-    assert datos["estado"] == "EN_CURSO"
-    assert datos["hora_inicio"] == route.hora_inicio.isoformat()
-    assert datos["coordenada_origen"] == {"latitud": 3.4516, "longitud": -76.5320}
-
-
-def test_sobre_estandar_se_puede_serializar_a_json() -> None:
-    envelope = EventEnvelope.create(
-        tipo_evento=ROUTE_STARTED_EVENT, datos=route_started_data(_route())
-    )
-
-    payload_json = json.dumps(asdict(envelope))
-
-    payload = json.loads(payload_json)
-
-    assert payload["tipo_evento"] == "RutaIniciadaEvent"
-    assert payload["origen"] == "telemetria"
-    assert payload["version"] == "1.0"
-    assert payload["evento_id"]
-    assert payload["datos"]["ruta_id"] == "r1"
+    assert parsed["tipo_evento"] == ROUTE_STARTED_EVENT == "route_started_event"
+    assert parsed["origen"] == EVENT_SOURCE == "fleetops-telemetria"
+    assert parsed["version"] == "1.0"
+    assert parsed["evento_id"]
+    assert parsed["timestamp"]
+    assert parsed["payload"] == {
+        "ruta_id": "r1",
+        "asignacion_id": "a1",
+        "vehiculo_id": "v1",
+        "conductor_id": "c1",
+        "estado": "EN_CURSO",
+        "hora_inicio": route.hora_inicio.isoformat(),
+    }
     assert ROUTE_STARTED_ROUTING_KEY == "telemetria.ruta.iniciada"
