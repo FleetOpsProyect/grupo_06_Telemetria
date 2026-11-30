@@ -18,9 +18,9 @@ from app.presentation.dependencies import get_assignments_client
 URL = "/route/start"
 
 
-def _driver_headers(role: str = "CONDUCTOR") -> dict[str, str]:
+def _driver_headers(role: str = "CONDUCTOR", conductor_id: str = "cond-101") -> dict[str, str]:
     token = jwt.encode(
-        {"sub": "cond-101", "role": role},
+        {"sub": conductor_id, "role": role},
         settings.jwt_secret_key,
         algorithm=settings.jwt_algorithm,
     )
@@ -133,6 +133,23 @@ def test_401_sin_token_y_403_rol_no_conductor(
     )
     assert wrong_role.status_code == 403
     assert wrong_role.json()["codigo"] == "ACCESO_DENEGADO"
+
+
+def test_403_anti_idor_no_permite_iniciar_asignacion_de_otro_conductor(
+    client: TestClient, fake_assignments: FakeAssignmentsClient, db_session: Session
+) -> None:
+    resp = client.post(
+        URL,
+        json={"asignacion_id": "asig-ajena-start"},
+        headers=_driver_headers(conductor_id="cond-999"),
+    )
+
+    assert resp.status_code == 403
+    assert resp.json()["codigo"] == "ACCESO_DENEGADO"
+    assert db_session.execute(select(RouteModel)).first() is None
+    assert db_session.execute(select(OutboxEventModel)).first() is None
+    logs = db_session.execute(select(LogModel)).scalars().all()
+    assert any(log.code == "ACCESO_DENEGADO" for log in logs)
 
 
 # ---------- Errores (criterios 1, 2, 4 y 7) ----------

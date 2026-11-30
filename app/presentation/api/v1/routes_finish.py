@@ -29,10 +29,10 @@ router = APIRouter(prefix="/route", tags=["Rutas"])
 def finalizar_ruta(
     dto: RouteFinishDTO,
     service: FinishRouteService = Depends(get_finish_route_service),
-    _driver: AuthenticatedUser = Depends(require_driver_authorization),
+    driver: AuthenticatedUser = Depends(require_driver_authorization),
 ) -> RouteFinishedResponseDTO:
     """
-    Cierra la ruta EN_CURSO de la asignación, calcula la distancia con Haversine
-    (destino enviado o simulado a 5-25 km) y deja `route_completed_event` en outbox_eventos.
+    Cierra la ruta EN_CURSO de la asignación del conductor autenticado, calcula la distancia
+    con Haversine (destino enviado o simulado a 5-25 km) y deja `route_completed_event` en outbox.
     """
-    return service.finish_route(dto)
+    return service.finish_route(dto, conductor_id=driver.conductor_id or driver.user_id)

@@ -33,10 +33,10 @@ router = APIRouter(prefix="/route", tags=["Rutas"])
 def start_route(
     dto: RouteStartDTO,
     service: StartRouteService = Depends(get_start_route_service),
-    _driver: AuthenticatedUser = Depends(require_driver_authorization),
+    driver: AuthenticatedUser = Depends(require_driver_authorization),
 ) -> RouteResponseDTO:
     """
-    Valida la asignación contra el MS de Asignaciones, registra la ruta EN_CURSO con origen
-    en el Centro de Operaciones y deja `route_started_event` pendiente en outbox_eventos.
+    Valida la asignación contra el MS de Asignaciones y propiedad del conductor, registra la
+    ruta EN_CURSO con origen en el Centro de Operaciones y deja `route_started_event` en outbox.
     """
-    return service.start_route(dto)
+    return service.start_route(dto, conductor_id=driver.conductor_id or driver.user_id)

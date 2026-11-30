@@ -11,6 +11,7 @@ from app.core.exceptions import (
     DatabaseUnavailableError,
     DuplicateEntityError,
     EntityNotFoundError,
+    ForbiddenError,
     InvalidStateTransitionError,
 )
 from app.core.logging import correlation_id_ctx, logger
@@ -88,7 +89,7 @@ class StartRouteService:
                 )
             )
 
-    def start_route(self, dto: RouteStartDTO) -> RouteResponseDTO:
+    def start_route(self, dto: RouteStartDTO, conductor_id: str | None = None) -> RouteResponseDTO:
         asignacion_id = dto.asignacion_id
         logger.info(f"Solicitud de inicio de ruta; asignacion_id={asignacion_id}")
 
@@ -115,6 +116,18 @@ class StartRouteService:
                     context={"asignacion_id": asignacion_id},
                 )
                 raise EntityNotFoundError(msg, code="ASIGNACION_NO_ENCONTRADA")
+            if conductor_id is not None and assignment.conductor_id != conductor_id:
+                msg = "No tiene permisos para iniciar la ruta de otro conductor"
+                self._audit(
+                    "WARN",
+                    "ACCESO_DENEGADO",
+                    msg,
+                    context={
+                        "asignacion_id": asignacion_id,
+                        "requester_driver_id": conductor_id,
+                    },
+                )
+                raise ForbiddenError(msg, code="ACCESO_DENEGADO")
             if assignment.estado != "PENDIENTE":
                 logger.info(
                     f"Asignación {asignacion_id} en estado {assignment.estado}; no se inicia ruta"

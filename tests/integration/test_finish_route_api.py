@@ -24,9 +24,9 @@ URL = "/api/v1/route"
 DESTINO = {"destino_latitud": 3.4372, "destino_longitud": -76.5225}
 
 
-def _driver_headers(role: str = "CONDUCTOR") -> dict[str, str]:
+def _driver_headers(role: str = "CONDUCTOR", conductor_id: str = "cond-101") -> dict[str, str]:
     token = jwt.encode(
-        {"sub": "cond-101", "role": role},
+        {"sub": conductor_id, "role": role},
         settings.jwt_secret_key,
         algorithm=settings.jwt_algorithm,
     )
@@ -153,6 +153,27 @@ def test_401_sin_token_y_403_rol_no_conductor(client: TestClient) -> None:
     )
     assert wrong.status_code == 403
     assert wrong.json()["codigo"] == "ACCESO_DENEGADO"
+
+
+def test_403_anti_idor_no_permite_finalizar_ruta_de_otro_conductor(
+    client: TestClient, db_session: Session
+) -> None:
+    route = _seed(db_session, "asig-ajena-fin")
+
+    resp = client.post(
+        URL,
+        json={"asignacion_id": "asig-ajena-fin", **DESTINO},
+        headers=_driver_headers(conductor_id="cond-999"),
+    )
+
+    assert resp.status_code == 403
+    assert resp.json()["codigo"] == "ACCESO_DENEGADO"
+    db_session.expire_all()
+    model = db_session.get(RouteModel, route.id)
+    assert model is not None and model.status == "IN_PROGRESS"
+    assert db_session.execute(select(OutboxEventModel)).scalars().all() == []
+    logs = db_session.execute(select(LogModel)).scalars().all()
+    assert any(log.code == "ACCESO_DENEGADO" and log.route_id == route.id for log in logs)
 
 
 # ---------- 404 y 409 (criterio 2) ----------
