@@ -167,6 +167,7 @@ class SqlAlchemyRouteRepository(IRouteRepository):
         self,
         asignacion_id: str | None = None,
         vehiculo_id: str | None = None,
+        conductor_id: str | None = None,
         estado: RouteStatus | None = None,
         fecha_desde: str | None = None,
         fecha_hasta: str | None = None,
@@ -181,6 +182,8 @@ class SqlAlchemyRouteRepository(IRouteRepository):
                 stmt = stmt.where(RouteModel.asignacion_id == asignacion_id)
             if vehiculo_id:
                 stmt = stmt.where(RouteModel.vehiculo_id == vehiculo_id)
+            if conductor_id:
+                stmt = stmt.where(RouteModel.conductor_id == conductor_id)
             if estado:
                 stmt = stmt.where(RouteModel.estado == estado.value)
             if fecha_desde:

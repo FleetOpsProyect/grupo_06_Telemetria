@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-telemetria_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-telemetria_password}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - telemetria_postgres_data:/var/lib/postgresql/data
     networks:
@@ -44,9 +44,27 @@ services:
     networks:
       - fleetops_net
 
+  pgadmin:
+    image: dpage/pgadmin4
+    container_name: fleetops_telemetria_pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@fleetops.local}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-admin123}
+    ports:
+      - "${PGADMIN_PORT:-5050}:80"
+    volumes:
+      - telemetria_pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - fleetops_net
+
 networks:
   fleetops_net:
     driver: bridge
 
 volumes:
   telemetria_postgres_data:
+  telemetria_pgadmin_data:

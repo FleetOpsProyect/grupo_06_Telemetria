@@ -17,7 +17,7 @@ class RouteModel(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     asignacion_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     vehiculo_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    conductor_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    conductor_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     estado: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
     hora_inicio: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     hora_fin: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -50,6 +50,7 @@ class RouteModel(Base):
         Index("idx_rutas_estado_hora_inicio", "estado", "hora_inicio"),
         Index("idx_rutas_asignacion_estado", "asignacion_id", "estado"),
         Index("idx_rutas_vehiculo_fecha", "vehiculo_id", "hora_inicio"),
+        Index("idx_rutas_conductor_fecha", "conductor_id", "hora_inicio"),
     )
 
 

@@ -69,6 +69,7 @@ class IRouteRepository(ABC):
         self,
         asignacion_id: str | None = None,
         vehiculo_id: str | None = None,
+        conductor_id: str | None = None,
         estado: RouteStatus | None = None,
         fecha_desde: str | None = None,
         fecha_hasta: str | None = None,
