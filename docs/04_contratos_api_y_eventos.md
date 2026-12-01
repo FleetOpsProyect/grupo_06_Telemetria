@@ -445,7 +445,7 @@ CREATE TABLE rutas (
                            CHECK (estado IN ('EN_CURSO', 'FINALIZADA', 'INTERRUMPIDA')),
     hora_inicio            TIMESTAMPTZ NOT NULL,
     hora_fin               TIMESTAMPTZ,
-    latitud_origen         NUMERIC(10, 6) NOT NULL DEFAULT 3.451600,
+    latitud_origen         NUMERIC(10, 6) NOT NULL DEFAULT 3.451600,18.226.192.131:8000/route/{id}
     longitud_origen        NUMERIC(10, 6) NOT NULL DEFAULT -76.532000,
     latitud_destino        NUMERIC(10, 6),
     longitud_destino       NUMERIC(10, 6),
