@@ -144,3 +144,44 @@ class TestVerifyAuthorizationAndDriverFilter:
         )
         assert resolve_driver_filter({"sub": "admin-1", "role": "ADMIN"}) is None
         assert resolve_driver_filter({"sub": "svc-1", "role": "OPERATOR"}) is None
+        assert (
+            resolve_driver_filter({"cognito:username": "driver1", "cognito:groups": ["DRIVER"]})
+            == "driver1"
+        )
+
+    def test_cognito_rs256_valido_y_emisor_invalido(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from types import SimpleNamespace
+
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        from app.core import security
+
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        public_key = private_key.public_key()
+        issuer = "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_demo123"
+        token = jwt.encode(
+            {
+                "sub": "sub-1",
+                "cognito:username": "driver1",
+                "cognito:groups": ["DRIVER"],
+                "iss": issuer,
+            },
+            private_key,
+            algorithm="RS256",
+        )
+        fake_client = SimpleNamespace(
+            get_signing_key_from_jwt=lambda _tok: SimpleNamespace(key=public_key)
+        )
+        monkeypatch.setattr(security, "_jwk_client", lambda _iss: fake_client)
+
+        user = require_driver_authorization(credentials=_creds(token))
+        assert user.conductor_id == "driver1"
+        assert user.role == "CONDUCTOR"
+
+        bad_iss_token = jwt.encode(
+            {"sub": "sub-1", "iss": "https://evil.example.com/pool"},
+            private_key,
+            algorithm="RS256",
+        )
+        with pytest.raises(UnauthorizedError):
+            verify_authorization(credentials=_creds(bad_iss_token), x_user_id=None)

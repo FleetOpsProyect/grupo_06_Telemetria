@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FleetOps · Conductor</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Vista de acceso básico (AWS Cognito) -->
+  <main id="login-view" class="login-container hidden">
+    <section class="login-card">
+      <h1>FleetOps</h1>
+      <p class="subtitle">Portal del conductor</p>
+
+      <form id="login-form" class="stack">
+        <div class="role-toggle" role="group" aria-label="Tipo de usuario">
+          <button type="button" id="role-driver-btn" class="role-btn active">Conductor</button>
+          <button type="button" id="role-admin-btn" class="role-btn">Administrador</button>
+        </div>
+
+        <label class="field">
+          <span>Usuario</span>
+          <input id="login-user" type="text" required autocomplete="username" />
+        </label>
+
+        <label class="field">
+          <span>Contraseña</span>
+          <input id="login-pass" type="password" required autocomplete="current-password" />
+        </label>
+
+        <button type="submit" class="btn-primary" id="login-btn">Ingresar</button>
+        <p id="login-error" class="message error hidden"></p>
+      </form>
+    </section>
+  </main>
+
+  <!-- Vista principal del conductor (asume sesión activa) -->
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div>
+          <h1 class="brand">FleetOps</h1>
+          <p id="driver-label" class="muted"></p>
+        </div>
+        <div class="topbar-actions">
+          <button id="refresh-all-btn" type="button" class="btn-secondary">Actualizar</button>
+          <button id="logout-btn" type="button" class="btn-link">Cerrar sesión</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="content">
+      <div id="feedback" class="message hidden" role="status"></div>
+
+      <!-- Sección 1: Mis asignaciones (GET /assignment -> HU-01 POST /rutas/iniciar) -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Mis asignaciones</h2>
+        </div>
+
+        <div id="assignments-list" class="list"></div>
+
+        <form id="manual-start-form" class="inline-form">
+          <input
+            id="manual-assignment-id"
+            type="text"
+            placeholder="ID de asignación para iniciar ruta"
+            required
+          />
+          <button type="submit" class="btn-primary">Iniciar ruta</button>
+        </form>
+      </section>
+
+      <!-- Sección 2: Ruta activa y cierre (HU-02 + HU-03 POST /rutas) -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Ruta en curso</h2>
+        </div>
+
+        <div id="active-route-empty" class="muted">
+          No hay una ruta activa seleccionada. Inicia una asignación o consulta una ruta por su ID.
+        </div>
+
+        <div id="active-route-card" class="hidden">
+          <dl class="details-grid">
+            <div>
+              <dt>Ruta</dt>
+              <dd id="route-id"></dd>
+            </div>
+            <div>
+              <dt>Asignación</dt>
+              <dd id="route-assignment"></dd>
+            </div>
+            <div>
+              <dt>Vehículo</dt>
+              <dd id="route-vehicle"></dd>
+            </div>
+            <div>
+              <dt>Estado</dt>
+              <dd id="route-status"></dd>
+            </div>
+            <div>
+              <dt>Inicio</dt>
+              <dd id="route-start"></dd>
+            </div>
+            <div>
+              <dt>Fin</dt>
+              <dd id="route-end"></dd>
+            </div>
+            <div>
+              <dt>Origen</dt>
+              <dd id="route-origin"></dd>
+            </div>
+            <div>
+              <dt>Distancia recorrida</dt>
+              <dd id="route-distance"></dd>
+            </div>
+          </dl>
+
+          <form id="finish-route-form" class="finish-form hidden">
+            <h3>Finalizar recorrido</h3>
+            <p class="muted">
+              Puedes ingresar coordenadas de destino o dejarlas vacías para calcular el trayecto automáticamente.
+            </p>
+            <div class="coords-row">
+              <label class="field">
+                <span>Latitud destino (opcional)</span>
+                <input id="dest-lat" type="number" step="any" placeholder="Ej. 3.4372" />
+              </label>
+              <label class="field">
+                <span>Longitud destino (opcional)</span>
+                <input id="dest-lon" type="number" step="any" placeholder="Ej. -76.5225" />
+              </label>
+            </div>
+            <button type="submit" class="btn-primary">Finalizar ruta</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- Sección 3: Consultar ruta por ID (HU-02 GET /rutas/{id} y verificación HU-04) -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Consultar ruta</h2>
+        </div>
+        <form id="lookup-route-form" class="inline-form">
+          <input
+            id="lookup-route-id"
+            type="text"
+            placeholder="ID de ruta (UUID)"
+            required
+          />
+          <button type="submit" class="btn-secondary">Consultar</button>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

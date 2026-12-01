@@ -6,15 +6,16 @@ from uuid import uuid4
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
-from app.core.logging import correlation_id_ctx
+from app.core.logging import auth_header_ctx, correlation_id_ctx
 
 
 class CorrelationIdMiddleware(BaseHTTPMiddleware):
-    """Intercepta peticiones HTTP para extraer o asignar un Correlation ID."""
+    """Intercepta peticiones HTTP para propagar Correlation ID y Authorization."""
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         corr_id = request.headers.get("X-Correlation-Id") or str(uuid4())
         token = correlation_id_ctx.set(corr_id)
+        auth_token = auth_header_ctx.set(request.headers.get("Authorization"))
 
         start_time = time.perf_counter()
         try:
@@ -24,4 +25,5 @@ class CorrelationIdMiddleware(BaseHTTPMiddleware):
             response.headers["X-Process-Time-Ms"] = f"{duration_ms:.2f}"
             return response
         finally:
+            auth_header_ctx.reset(auth_token)
             correlation_id_ctx.reset(token)
