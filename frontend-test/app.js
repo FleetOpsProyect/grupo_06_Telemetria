@@ -2,8 +2,10 @@ const CONFIG = {
   cognitoUrl: "",
   clientId: "",
   apiGatewayUrl: "",
-  defaultUser: "",
-  defaultPassword: "",
+  driverUser: "",
+  driverPassword: "",
+  adminUser: "",
+  adminPassword: "",
 };
 
 async function loadEnv() {
@@ -20,8 +22,10 @@ async function loadEnv() {
       if (key === "COGNITO_URL") CONFIG.cognitoUrl = val;
       if (key === "COGNITO_CLIENT_ID") CONFIG.clientId = val;
       if (key === "API_GATEWAY_URL") CONFIG.apiGatewayUrl = val;
-      if (key === "DEFAULT_USER") CONFIG.defaultUser = val;
-      if (key === "DEFAULT_PASSWORD") CONFIG.defaultPassword = val;
+      if (key === "DRIVER_USER" || key === "DEFAULT_USER") CONFIG.driverUser = val;
+      if (key === "DRIVER_PASSWORD" || key === "DEFAULT_PASSWORD") CONFIG.driverPassword = val;
+      if (key === "ADMIN_USER") CONFIG.adminUser = val;
+      if (key === "ADMIN_PASSWORD") CONFIG.adminPassword = val;
     }
   } catch {
     // Si no existe .env local, el usuario puede ingresar credenciales manualmente
@@ -30,12 +34,15 @@ async function loadEnv() {
 
 const STORAGE_TOKEN = "fleetops_id_token";
 const STORAGE_USER = "fleetops_username";
+const STORAGE_ROLE = "fleetops_role";
 const STORAGE_ROUTE = "fleetops_active_route";
 
 const el = {
   loginView: document.getElementById("login-view"),
   appView: document.getElementById("app-view"),
   loginForm: document.getElementById("login-form"),
+  roleDriverBtn: document.getElementById("role-driver-btn"),
+  roleAdminBtn: document.getElementById("role-admin-btn"),
   loginUser: document.getElementById("login-user"),
   loginPass: document.getElementById("login-pass"),
   loginBtn: document.getElementById("login-btn"),
@@ -65,6 +72,16 @@ const el = {
 };
 
 let currentRoute = null;
+let selectedRole = "Conductor";
+
+function selectRole(role) {
+  selectedRole = role;
+  const isAdmin = role === "Administrador";
+  el.roleDriverBtn.classList.toggle("active", !isAdmin);
+  el.roleAdminBtn.classList.toggle("active", isAdmin);
+  el.loginUser.value = isAdmin ? CONFIG.adminUser : CONFIG.driverUser;
+  el.loginPass.value = isAdmin ? CONFIG.adminPassword : CONFIG.driverPassword;
+}
 
 function showFeedback(text, type = "ok") {
   el.feedback.textContent = text;
@@ -95,13 +112,18 @@ async function loginWithCognito(username, password) {
     throw new Error(data.message || "No fue posible iniciar sesión en Cognito");
   }
 
-  sessionStorage.setItem(STORAGE_TOKEN, data.AuthenticationResult.IdToken);
-  sessionStorage.setItem(STORAGE_USER, username);
+  localStorage.setItem(STORAGE_TOKEN, data.AuthenticationResult.IdToken);
+  localStorage.setItem(STORAGE_USER, username);
+  localStorage.setItem(STORAGE_ROLE, selectedRole);
 }
 
 async function apiRequest(path, { method = "GET", body = null } = {}) {
-  const token = sessionStorage.getItem(STORAGE_TOKEN);
-  const res = await fetch(`${CONFIG.apiGatewayUrl}${path}`, {
+  const token = localStorage.getItem(STORAGE_TOKEN);
+  const base =
+    window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
+      ? "/api"
+      : CONFIG.apiGatewayUrl;
+  const res = await fetch(`${base}${path}`, {
     method,
     headers: {
       "Content-Type": "application/json",
@@ -131,13 +153,13 @@ function formatDate(iso) {
 function renderRoute(route) {
   currentRoute = route;
   if (!route) {
-    sessionStorage.removeItem(STORAGE_ROUTE);
+    localStorage.removeItem(STORAGE_ROUTE);
     el.activeRouteEmpty.classList.remove("hidden");
     el.activeRouteCard.classList.add("hidden");
     return;
   }
 
-  sessionStorage.setItem(STORAGE_ROUTE, JSON.stringify(route));
+  localStorage.setItem(STORAGE_ROUTE, JSON.stringify(route));
   el.activeRouteEmpty.classList.add("hidden");
   el.activeRouteCard.classList.remove("hidden");
 
@@ -288,9 +310,11 @@ async function lookupRoute(event) {
 function enterApp() {
   el.loginView.classList.add("hidden");
   el.appView.classList.remove("hidden");
-  el.driverLabel.textContent = `Conductor: ${sessionStorage.getItem(STORAGE_USER) || "driver1"}`;
+  const role = localStorage.getItem(STORAGE_ROLE) || "Conductor";
+  const user = localStorage.getItem(STORAGE_USER) || "driver1";
+  el.driverLabel.textContent = `${role}: ${user}`;
 
-  const savedRoute = sessionStorage.getItem(STORAGE_ROUTE);
+  const savedRoute = localStorage.getItem(STORAGE_ROUTE);
   if (savedRoute) {
     try {
       renderRoute(JSON.parse(savedRoute));
@@ -345,18 +369,24 @@ el.refreshAllBtn.addEventListener("click", () => {
   }
 });
 
+el.roleDriverBtn.addEventListener("click", () => selectRole("Conductor"));
+el.roleAdminBtn.addEventListener("click", () => selectRole("Administrador"));
+
 el.logoutBtn.addEventListener("click", () => {
-  sessionStorage.clear();
+  localStorage.removeItem(STORAGE_TOKEN);
+  localStorage.removeItem(STORAGE_USER);
+  localStorage.removeItem(STORAGE_ROLE);
+  localStorage.removeItem(STORAGE_ROUTE);
   clearFeedback();
+  selectRole("Conductor");
   showLogin();
 });
 
 // Arranque: carga ./.env y abre la vista correspondiente
 loadEnv().then(() => {
-  if (CONFIG.defaultUser) el.loginUser.value = CONFIG.defaultUser;
-  if (CONFIG.defaultPassword) el.loginPass.value = CONFIG.defaultPassword;
+  selectRole("Conductor");
 
-  if (sessionStorage.getItem(STORAGE_TOKEN)) {
+  if (localStorage.getItem(STORAGE_TOKEN)) {
     enterApp();
   } else {
     showLogin();

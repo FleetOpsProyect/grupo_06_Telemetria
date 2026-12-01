@@ -14,6 +14,11 @@
       <p class="subtitle">Portal del conductor</p>
 
       <form id="login-form" class="stack">
+        <div class="role-toggle" role="group" aria-label="Tipo de usuario">
+          <button type="button" id="role-driver-btn" class="role-btn active">Conductor</button>
+          <button type="button" id="role-admin-btn" class="role-btn">Administrador</button>
+        </div>
+
         <label class="field">
           <span>Usuario</span>
           <input id="login-user" type="text" required autocomplete="username" />

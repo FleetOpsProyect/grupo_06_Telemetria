@@ -7,7 +7,7 @@ Interfaz web minimalista (HTML, CSS y JS puro, sin dependencias ni build) para p
 Desde la raíz del repositorio:
 
 ```bash
-python -m http.server 3000 -d frontend-test
+python frontend-test/server.py
 ```
 
 Luego abre en tu navegador: **http://localhost:3000**
