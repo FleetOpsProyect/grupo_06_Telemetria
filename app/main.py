@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_fastapi_instrumentator import Instrumentator
 
 from app.core.config import settings
 from app.core.logging import logger
@@ -79,6 +80,12 @@ def create_app() -> FastAPI:
     app.include_router(api_v1_router)
     if settings.environment.lower() == "development" and settings.hu04_demo_enabled:
         app.include_router(interruption_demo_router, prefix=settings.api_v1_prefix)
+
+    Instrumentator().instrument(app).expose(
+        app,
+        endpoint="/metrics",
+        include_in_schema=False,
+    )
 
     # Alias de compatibilidad bajo /api/v1 (oculto en Swagger para evitar duplicados visuales)
     app.include_router(health_router, prefix=settings.api_v1_prefix, include_in_schema=False)
