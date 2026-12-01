@@ -4,8 +4,9 @@ import logging
 import sys
 from contextvars import ContextVar
 
-# ContextVar para propagar el correlation_id a través de llamadas asíncronas
+# ContextVar para propagar el correlation_id y el Authorization entrante en la petición
 correlation_id_ctx: ContextVar[str] = ContextVar("correlation_id", default="system")
+auth_header_ctx: ContextVar[str | None] = ContextVar("auth_header", default=None)
 
 
 class CorrelationFilter(logging.Filter):

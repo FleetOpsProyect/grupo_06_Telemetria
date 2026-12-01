@@ -7,7 +7,7 @@ import httpx
 from app.core.circuit_breaker import CircuitBreaker
 from app.core.config import settings
 from app.core.exceptions import CircuitBreakerOpenError, ExternalDependencyError
-from app.core.logging import correlation_id_ctx, logger
+from app.core.logging import auth_header_ctx, correlation_id_ctx, logger
 from app.domain.ports.external_services import AssignmentSnapshot, IAssignmentsClient
 
 DEPENDENCY_UNAVAILABLE_MESSAGE = "No fue posible validar la asignación, intente nuevamente"
@@ -77,6 +77,9 @@ class HttpAssignmentsClient(IAssignmentsClient):
     def _fetch(self, asignacion_id: str) -> httpx.Response:
         path = self._path_template.format(asignacion_id=asignacion_id)
         headers = {"X-Correlation-Id": correlation_id_ctx.get()}
+        auth_header = auth_header_ctx.get()
+        if auth_header:
+            headers["Authorization"] = auth_header
         with httpx.Client(
             base_url=self._base_url, timeout=self._timeout, transport=self._transport
         ) as client:
