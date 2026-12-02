@@ -14,9 +14,11 @@
       <p class="subtitle">Portal del conductor</p>
 
       <form id="login-form" class="stack">
-        <div class="role-toggle" role="group" aria-label="Tipo de usuario">
-          <button type="button" id="role-driver-btn" class="role-btn active">Conductor</button>
-          <button type="button" id="role-admin-btn" class="role-btn">Administrador</button>
+        <div class="role-toggle" role="group" aria-label="Perfil de prueba">
+          <button type="button" data-profile="driver" class="role-btn active">Conductor</button>
+          <button type="button" data-profile="driver_ghost" class="role-btn">Ghost</button>
+          <button type="button" data-profile="driver_noid" class="role-btn">Sin ID</button>
+          <button type="button" data-profile="admin" class="role-btn">Admin</button>
         </div>
 
         <label class="field">
@@ -35,7 +37,7 @@
     </section>
   </main>
 
-  <!-- Vista principal del conductor (asume sesión activa) -->
+  <!-- Vista principal con navegación por pestañas -->
   <div id="app-view" class="app-shell hidden">
     <header class="topbar">
       <div class="topbar-inner">
@@ -48,80 +50,62 @@
           <button id="logout-btn" type="button" class="btn-link">Cerrar sesión</button>
         </div>
       </div>
+
+      <nav class="tabs" aria-label="Secciones del conductor">
+        <div class="tabs-inner">
+          <button type="button" class="tab-btn active" data-tab="current">Ruta actual</button>
+          <button type="button" class="tab-btn" data-tab="assignments">Mis asignaciones</button>
+          <button type="button" class="tab-btn" data-tab="history">Historial</button>
+        </div>
+      </nav>
     </header>
 
     <main class="content">
       <div id="feedback" class="message hidden" role="status"></div>
 
-      <!-- Sección 1: Mis asignaciones (GET /assignment -> HU-01 POST /rutas/iniciar) -->
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Mis asignaciones</h2>
+      <!-- TAB 1: Solo la ruta en curso -->
+      <section id="tab-current" class="panel">
+        <h2>Ruta actual</h2>
+
+        <div id="current-empty" class="empty-state">
+          <p class="muted">No tienes ninguna ruta en curso en este momento.</p>
+          <button id="go-assignments-btn" type="button" class="btn-secondary">
+            Ver mis asignaciones
+          </button>
         </div>
 
-        <div id="assignments-list" class="list"></div>
-
-        <form id="manual-start-form" class="inline-form">
-          <input
-            id="manual-assignment-id"
-            type="text"
-            placeholder="ID de asignación para iniciar ruta"
-            required
-          />
-          <button type="submit" class="btn-primary">Iniciar ruta</button>
-        </form>
-      </section>
-
-      <!-- Sección 2: Ruta activa y cierre (HU-02 + HU-03 POST /rutas) -->
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Ruta en curso</h2>
-        </div>
-
-        <div id="active-route-empty" class="muted">
-          No hay una ruta activa seleccionada. Inicia una asignación o consulta una ruta por su ID.
-        </div>
-
-        <div id="active-route-card" class="hidden">
+        <div id="current-route-body" class="hidden">
           <dl class="details-grid">
             <div>
-              <dt>Ruta</dt>
-              <dd id="route-id"></dd>
-            </div>
-            <div>
               <dt>Asignación</dt>
-              <dd id="route-assignment"></dd>
+              <dd id="cur-assignment"></dd>
             </div>
             <div>
               <dt>Vehículo</dt>
-              <dd id="route-vehicle"></dd>
+              <dd id="cur-vehicle"></dd>
             </div>
             <div>
-              <dt>Estado</dt>
-              <dd id="route-status"></dd>
-            </div>
-            <div>
-              <dt>Inicio</dt>
-              <dd id="route-start"></dd>
-            </div>
-            <div>
-              <dt>Fin</dt>
-              <dd id="route-end"></dd>
+              <dt>Hora de inicio</dt>
+              <dd id="cur-start"></dd>
             </div>
             <div>
               <dt>Origen</dt>
-              <dd id="route-origin"></dd>
+              <dd id="cur-origin"></dd>
             </div>
             <div>
-              <dt>Distancia recorrida</dt>
-              <dd id="route-distance"></dd>
+              <dt>ID de ruta</dt>
+              <dd id="cur-id"></dd>
+            </div>
+            <div>
+              <dt>Estado</dt>
+              <dd id="cur-status"></dd>
             </div>
           </dl>
 
-          <form id="finish-route-form" class="finish-form hidden">
+          <form id="finish-route-form" class="finish-form">
             <h3>Finalizar recorrido</h3>
             <p class="muted">
-              Puedes ingresar coordenadas de destino o dejarlas vacías para calcular el trayecto automáticamente.
+              Ingresa las coordenadas de llegada o déjalas vacías para calcular el recorrido automáticamente.
             </p>
             <div class="coords-row">
               <label class="field">
@@ -138,20 +122,90 @@
         </div>
       </section>
 
-      <!-- Sección 3: Consultar ruta por ID (HU-02 GET /rutas/{id} y verificación HU-04) -->
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Consultar ruta</h2>
+      <!-- TAB 2: Mis asignaciones (pendientes para iniciar y cuál está en curso) -->
+      <section id="tab-assignments" class="panel hidden">
+        <h2>Mis asignaciones</h2>
+        <div id="assignments-list" class="list"></div>
+
+        <div class="manual-box">
+          <p class="muted">¿Tienes un ID de asignación manual?</p>
+          <form id="manual-start-form" class="inline-form">
+            <input
+              id="manual-assignment-id"
+              type="text"
+              placeholder="ID de asignación"
+              required
+            />
+            <button type="submit" class="btn-secondary">Iniciar ruta</button>
+          </form>
         </div>
-        <form id="lookup-route-form" class="inline-form">
+      </section>
+
+      <!-- TAB 3: Historial de mis rutas finalizadas/interrumpidas + buscador -->
+      <section id="tab-history" class="panel hidden">
+        <h2>Historial de rutas</h2>
+
+        <form id="history-search-form" class="search-bar">
           <input
-            id="lookup-route-id"
+            id="history-search-input"
             type="text"
-            placeholder="ID de ruta (UUID)"
+            placeholder="Buscar por ID de ruta o ID de asignación"
             required
           />
-          <button type="submit" class="btn-secondary">Consultar</button>
+          <button type="button" id="search-by-assignment-btn" class="btn-secondary">
+            Por asignación
+          </button>
+          <button type="button" id="search-by-route-btn" class="btn-secondary">
+            Por ruta
+          </button>
         </form>
+
+        <div id="history-detail" class="detail-box hidden">
+          <div class="detail-box-header">
+            <h3 id="hist-detail-title">Detalle de la ruta</h3>
+            <button type="button" id="close-detail-btn" class="btn-link">Ocultar</button>
+          </div>
+          <dl class="details-grid">
+            <div>
+              <dt>ID de ruta</dt>
+              <dd id="hist-id"></dd>
+            </div>
+            <div>
+              <dt>Asignación</dt>
+              <dd id="hist-assignment"></dd>
+            </div>
+            <div>
+              <dt>Vehículo</dt>
+              <dd id="hist-vehicle"></dd>
+            </div>
+            <div>
+              <dt>Estado</dt>
+              <dd id="hist-status"></dd>
+            </div>
+            <div>
+              <dt>Inicio</dt>
+              <dd id="hist-start"></dd>
+            </div>
+            <div>
+              <dt>Fin</dt>
+              <dd id="hist-end"></dd>
+            </div>
+            <div>
+              <dt>Origen</dt>
+              <dd id="hist-origin"></dd>
+            </div>
+            <div>
+              <dt>Destino</dt>
+              <dd id="hist-destination"></dd>
+            </div>
+            <div>
+              <dt>Distancia recorrida</dt>
+              <dd id="hist-distance"></dd>
+            </div>
+          </dl>
+        </div>
+
+        <div id="history-list" class="list"></div>
       </section>
     </main>
   </div>
