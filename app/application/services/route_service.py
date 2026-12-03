@@ -90,7 +90,7 @@ class RouteService:
 
         try:
             UUID(route_id)
-        except ValueError:
+        except ValueError as exc:
             raise ValidationError(
                 message="El campo route_id tiene un formato inválido",
                 details=[
@@ -99,8 +99,8 @@ class RouteService:
                         "detalle": "Debe ser un UUID válido",
                     }
                 ],
-            )
-            
+            ) from exc
+
         route = self.route_repo.get_by_id(route_id)
         if not route:
             msg = f"No existe una ruta con id {route_id}"
