@@ -6,6 +6,7 @@ const CONFIG = {
     driver: { label: "Conductor", user: "", password: "" },
     driver_ghost: { label: "Conductor (Ghost)", user: "", password: "" },
     driver_noid: { label: "Conductor (Sin ID)", user: "", password: "" },
+    employee: { label: "Empleado", user: "", password: "" },
     admin: { label: "Administrador", user: "", password: "" },
   },
 };
@@ -26,7 +27,7 @@ const el = {
   loginView: document.getElementById("login-view"),
   appView: document.getElementById("app-view"),
   loginForm: document.getElementById("login-form"),
-  roleButtons: Array.from(document.querySelectorAll("[data-profile]")),
+  profileSelect: document.getElementById("profile-select"),
   loginUser: document.getElementById("login-user"),
   loginPass: document.getElementById("login-pass"),
   loginBtn: document.getElementById("login-btn"),
@@ -40,6 +41,7 @@ const el = {
     current: document.getElementById("tab-current"),
     assignments: document.getElementById("tab-assignments"),
     history: document.getElementById("tab-history"),
+    "create-assignment": document.getElementById("tab-create-assignment"),
   },
   // Tab 1: Ruta actual
   currentEmpty: document.getElementById("current-empty"),
@@ -54,8 +56,15 @@ const el = {
   finishRouteForm: document.getElementById("finish-route-form"),
   destLat: document.getElementById("dest-lat"),
   destLon: document.getElementById("dest-lon"),
+  incidentForm: document.getElementById("incident-form"),
+  incidentDesc: document.getElementById("incident-desc"),
   // Tab 2: Mis asignaciones
   assignmentsList: document.getElementById("assignments-list"),
+  createAssignmentForm: document.getElementById("create-assignment-form"),
+  asigEmployeeId: document.getElementById("asig-employee-id"),
+  asigVehicleType: document.getElementById("asig-vehicle-type"),
+  asigStartDate: document.getElementById("asig-start-date"),
+  asigEndDate: document.getElementById("asig-end-date"),
   manualStartForm: document.getElementById("manual-start-form"),
   manualAssignmentId: document.getElementById("manual-assignment-id"),
   // Tab 3: Historial
@@ -99,6 +108,8 @@ async function loadEnv() {
     CONFIG.profiles.driver_ghost.password = map.DRIVER_GHOST_PASSWORD || "";
     CONFIG.profiles.driver_noid.user = map.DRIVER_NOID_USER || "";
     CONFIG.profiles.driver_noid.password = map.DRIVER_NOID_PASSWORD || "";
+    CONFIG.profiles.employee.user = map.EMPLOYEE_USER || "";
+    CONFIG.profiles.employee.password = map.EMPLOYEE_PASSWORD || "";
     CONFIG.profiles.admin.user = map.ADMIN_USER || "";
     CONFIG.profiles.admin.password = map.ADMIN_PASSWORD || "";
   } catch {
@@ -109,9 +120,7 @@ async function loadEnv() {
 function selectProfile(profileKey) {
   const profile = CONFIG.profiles[profileKey] || CONFIG.profiles.driver;
   state.selectedRole = profile.label;
-  el.roleButtons.forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.profile === profileKey);
-  });
+  el.profileSelect.value = profileKey;
   el.loginUser.value = profile.user;
   el.loginPass.value = profile.password;
 }
@@ -416,6 +425,56 @@ async function finishCurrentRoute(event) {
   }
 }
 
+async function createAssignment(event) {
+  event.preventDefault();
+  clearFeedback();
+
+  const body = {
+    employee_id: el.asigEmployeeId.value.trim(),
+    vehicle_type: el.asigVehicleType.value.trim(),
+    start_date: el.asigStartDate.value,
+    end_date: el.asigEndDate.value,
+  };
+
+  try {
+    const created = await apiRequest("/assignment", { method: "POST", body });
+    const newId = created?.id || created?.data?.id || "";
+    showFeedback(
+      newId ? `Asignación creada: ${newId}` : "Asignación creada correctamente.",
+      "ok"
+    );
+    await refreshAll();
+  } catch (err) {
+    showFeedback(err.message, "error");
+  }
+}
+
+async function reportSevereIncident(event) {
+  event.preventDefault();
+  if (!state.currentRoute?.asignacion_id) return;
+  clearFeedback();
+
+  const body = {
+    assignment_id: state.currentRoute.asignacion_id,
+    vehicle_id: state.currentRoute.vehiculo_id,
+    driver_id: state.currentRoute.conductor_id,
+    severity: "severe",
+    description: el.incidentDesc.value.trim(),
+  };
+
+  try {
+    await apiRequest("/incidents", { method: "POST", body });
+    el.incidentDesc.value = "";
+    showFeedback(
+      "Incidente grave reportado a Incidentes (G5). Cuando llegue el evento por SQS, la ruta pasará a INTERRUMPIDA.",
+      "ok"
+    );
+    setTimeout(refreshAll, 2500);
+  } catch (err) {
+    showFeedback(`No se pudo reportar el incidente (${err.message}).`, "error");
+  }
+}
+
 async function openHistoryDetailById(routeId) {
   clearFeedback();
   try {
@@ -457,8 +516,8 @@ function showLogin() {
 }
 
 /* ---------- Events ---------- */
-el.roleButtons.forEach((btn) => {
-  btn.addEventListener("click", () => selectProfile(btn.dataset.profile));
+el.profileSelect.addEventListener("change", () => {
+  selectProfile(el.profileSelect.value);
 });
 
 el.tabButtons.forEach((btn) => {
@@ -489,6 +548,8 @@ el.loginForm.addEventListener("submit", async (e) => {
 });
 
 el.finishRouteForm.addEventListener("submit", finishCurrentRoute);
+el.incidentForm.addEventListener("submit", reportSevereIncident);
+el.createAssignmentForm.addEventListener("submit", createAssignment);
 
 el.manualStartForm.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -534,6 +595,11 @@ el.logoutBtn.addEventListener("click", () => {
 });
 
 loadEnv().then(() => {
+  const today = new Date();
+  const plus3 = new Date(today.getTime() + 3 * 86400000);
+  el.asigStartDate.value = today.toISOString().slice(0, 10);
+  el.asigEndDate.value = plus3.toISOString().slice(0, 10);
+
   selectProfile("driver");
   if (localStorage.getItem(STORAGE_TOKEN)) {
     enterApp();

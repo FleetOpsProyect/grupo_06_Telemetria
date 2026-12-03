@@ -14,12 +14,16 @@
       <p class="subtitle">Portal del conductor</p>
 
       <form id="login-form" class="stack">
-        <div class="role-toggle" role="group" aria-label="Perfil de prueba">
-          <button type="button" data-profile="driver" class="role-btn active">Conductor</button>
-          <button type="button" data-profile="driver_ghost" class="role-btn">Ghost</button>
-          <button type="button" data-profile="driver_noid" class="role-btn">Sin ID</button>
-          <button type="button" data-profile="admin" class="role-btn">Admin</button>
-        </div>
+        <label class="field">
+          <span>Perfil de prueba</span>
+          <select id="profile-select" class="modern-select">
+            <option value="driver">Conductor (driver1)</option>
+            <option value="driver_ghost">Conductor Ghost (driver_ghost)</option>
+            <option value="driver_noid">Conductor sin ID (driver_noid)</option>
+            <option value="employee">Empleado (employee1)</option>
+            <option value="admin">Administrador (admin1)</option>
+          </select>
+        </label>
 
         <label class="field">
           <span>Usuario</span>
@@ -56,6 +60,7 @@
           <button type="button" class="tab-btn active" data-tab="current">Ruta actual</button>
           <button type="button" class="tab-btn" data-tab="assignments">Mis asignaciones</button>
           <button type="button" class="tab-btn" data-tab="history">Historial</button>
+          <button type="button" class="tab-btn" data-tab="create-assignment">Crear asignación</button>
         </div>
       </nav>
     </header>
@@ -119,6 +124,22 @@
             </div>
             <button type="submit" class="btn-primary">Finalizar ruta</button>
           </form>
+
+          <form id="incident-form" class="finish-form">
+            <h3>Reportar incidente grave</h3>
+            <p class="muted">
+              Notifica un incidente grave sobre esta ruta (envía POST /incidents a G5 para disparar la interrupción).
+            </p>
+            <div class="inline-form">
+              <input
+                id="incident-desc"
+                type="text"
+                placeholder="Descripción del incidente grave (ej. Falla mecánica en motor)"
+                required
+              />
+              <button type="submit" class="btn-danger">Reportar incidente</button>
+            </div>
+          </form>
         </div>
       </section>
 
@@ -139,6 +160,39 @@
             <button type="submit" class="btn-secondary">Iniciar ruta</button>
           </form>
         </div>
+      </section>
+
+      <!-- TAB 4: Crear asignación en G2 (POST /assignment) -->
+      <section id="tab-create-assignment" class="panel hidden">
+        <h2>Crear asignación</h2>
+        <p class="muted" style="margin-bottom: 16px;">
+          Disponible con perfil Empleado o Administrador para crear asignaciones de prueba en Asignaciones (G2).
+        </p>
+        <form id="create-assignment-form" class="stack">
+          <div class="coords-row" style="margin: 0;">
+            <label class="field">
+              <span>ID empleado</span>
+              <input id="asig-employee-id" type="text" value="emp-demo-01" required />
+            </label>
+            <label class="field">
+              <span>Tipo de vehículo</span>
+              <input id="asig-vehicle-type" type="text" value="CAMIONETA" required />
+            </label>
+          </div>
+          <div class="coords-row" style="margin: 0;">
+            <label class="field">
+              <span>Fecha inicio</span>
+              <input id="asig-start-date" type="date" required />
+            </label>
+            <label class="field">
+              <span>Fecha fin</span>
+              <input id="asig-end-date" type="date" required />
+            </label>
+          </div>
+          <div>
+            <button type="submit" class="btn-primary">Crear asignación</button>
+          </div>
+        </form>
       </section>
 
       <!-- TAB 3: Historial de mis rutas finalizadas/interrumpidas + buscador -->
