@@ -1,6 +1,7 @@
 """Servicio de aplicación para consultas de rutas con auditoría en `logs` (HU-02 y HU-05)."""
 
 import re
+from uuid import UUID
 
 from app.application.dtos.common import PaginatedResponse
 from app.application.dtos.route_query import RouteDetailDTO, RouteSummaryDTO
@@ -86,6 +87,20 @@ class RouteService:
 
     def get_route_detail(self, route_id: str) -> RouteDetailDTO:
         """Consulta el detalle completo de una ruta por su identificador (HU-05)."""
+
+        try:
+            UUID(route_id)
+        except ValueError:
+            raise ValidationError(
+                message="El campo route_id tiene un formato inválido",
+                details=[
+                    {
+                        "campo": "route_id",
+                        "detalle": "Debe ser un UUID válido",
+                    }
+                ],
+            )
+            
         route = self.route_repo.get_by_id(route_id)
         if not route:
             msg = f"No existe una ruta con id {route_id}"
