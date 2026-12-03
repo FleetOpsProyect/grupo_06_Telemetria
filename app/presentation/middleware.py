@@ -24,6 +24,7 @@ class CorrelationIdMiddleware(BaseHTTPMiddleware):
             response.headers["X-Correlation-Id"] = corr_id
             response.headers["X-Process-Time-Ms"] = f"{duration_ms:.2f}"
             response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
             return response
         finally:
             auth_header_ctx.reset(auth_token)
