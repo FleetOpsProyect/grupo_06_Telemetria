@@ -18,6 +18,7 @@
           <span>Perfil de prueba</span>
           <select id="profile-select" class="modern-select">
             <option value="driver">Conductor (driver1)</option>
+            <option value="driver2">Conductor 2 (driver2)</option>
             <option value="driver_ghost">Conductor Ghost (driver_ghost)</option>
             <option value="driver_noid">Conductor sin ID (driver_noid)</option>
             <option value="employee">Empleado (employee1)</option>
@@ -145,7 +146,13 @@
 
       <!-- TAB 2: Mis asignaciones (pendientes para iniciar y cuál está en curso) -->
       <section id="tab-assignments" class="panel hidden">
-        <h2>Mis asignaciones</h2>
+        <div class="panel-top">
+          <h2>Mis asignaciones</h2>
+          <div class="filter-bar">
+            <button type="button" id="filter-mine-btn" class="filter-btn">Solo las mías</button>
+            <button type="button" id="filter-pending-btn" class="filter-btn">Solo pendientes</button>
+          </div>
+        </div>
         <div id="assignments-list" class="list"></div>
 
         <div class="manual-box">

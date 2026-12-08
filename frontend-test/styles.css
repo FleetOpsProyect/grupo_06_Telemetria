@@ -140,6 +140,44 @@ body {
   margin-bottom: 18px;
 }
 
+.panel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.panel-top h2 {
+  margin-bottom: 0;
+}
+
+.filter-bar {
+  display: flex;
+  gap: 8px;
+}
+
+.filter-btn {
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  padding: 6px 12px;
+  font-size: 0.85rem;
+}
+
+.filter-btn:hover {
+  border-color: #b7c9be;
+  color: var(--text);
+}
+
+.filter-btn.active {
+  background: #eaf5ee;
+  color: var(--green);
+  border-color: var(--green);
+  font-weight: 600;
+}
+
 .panel h3 {
   font-size: 0.96rem;
   font-weight: 600;

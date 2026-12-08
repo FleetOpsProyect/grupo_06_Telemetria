@@ -4,6 +4,7 @@ const CONFIG = {
   apiGatewayUrl: "",
   profiles: {
     driver: { label: "Conductor", user: "", password: "" },
+    driver2: { label: "Conductor 2", user: "", password: "" },
     driver_ghost: { label: "Conductor (Ghost)", user: "", password: "" },
     driver_noid: { label: "Conductor (Sin ID)", user: "", password: "" },
     employee: { label: "Empleado", user: "", password: "" },
@@ -21,6 +22,8 @@ const state = {
   myRoutes: [],
   currentRoute: null,
   assignments: [],
+  filterMine: false,
+  filterPending: false,
 };
 
 const el = {
@@ -59,6 +62,8 @@ const el = {
   incidentForm: document.getElementById("incident-form"),
   incidentDesc: document.getElementById("incident-desc"),
   // Tab 2: Mis asignaciones
+  filterMineBtn: document.getElementById("filter-mine-btn"),
+  filterPendingBtn: document.getElementById("filter-pending-btn"),
   assignmentsList: document.getElementById("assignments-list"),
   createAssignmentForm: document.getElementById("create-assignment-form"),
   asigEmployeeId: document.getElementById("asig-employee-id"),
@@ -104,6 +109,8 @@ async function loadEnv() {
     CONFIG.apiGatewayUrl = map.API_GATEWAY_URL || "";
     CONFIG.profiles.driver.user = map.DRIVER_USER || map.DEFAULT_USER || "";
     CONFIG.profiles.driver.password = map.DRIVER_PASSWORD || map.DEFAULT_PASSWORD || "";
+    CONFIG.profiles.driver2.user = map.DRIVER2_USER || "";
+    CONFIG.profiles.driver2.password = map.DRIVER2_PASSWORD || "";
     CONFIG.profiles.driver_ghost.user = map.DRIVER_GHOST_USER || "";
     CONFIG.profiles.driver_ghost.password = map.DRIVER_GHOST_PASSWORD || "";
     CONFIG.profiles.driver_noid.user = map.DRIVER_NOID_USER || "";
@@ -236,10 +243,37 @@ function normalizeAssignments(payload) {
   return [];
 }
 
+function getLoggedDriverId() {
+  const token = localStorage.getItem(STORAGE_TOKEN);
+  if (!token) return null;
+  try {
+    const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return (
+      payload["custom:driver_id"] ||
+      payload["custom:conductor_id"] ||
+      payload.conductor_id ||
+      payload["cognito:username"] ||
+      payload.sub ||
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
 function renderAssignments() {
-  const items = state.assignments;
+  const myDriverId = getLoggedDriverId();
+  let items = state.assignments;
+
+  if (state.filterMine && myDriverId) {
+    items = items.filter((item) => (item.conductor_id || item.driver_id) === myDriverId);
+  }
+  if (state.filterPending) {
+    items = items.filter((item) => (item.estado || item.status || "").toUpperCase() === "PENDIENTE");
+  }
+
   if (items.length === 0) {
-    el.assignmentsList.innerHTML = `<p class="muted">No hay asignaciones disponibles en este momento.</p>`;
+    el.assignmentsList.innerHTML = `<p class="muted">No hay asignaciones que coincidan con los filtros actuales.</p>`;
     return;
   }
 
@@ -550,6 +584,18 @@ el.loginForm.addEventListener("submit", async (e) => {
 el.finishRouteForm.addEventListener("submit", finishCurrentRoute);
 el.incidentForm.addEventListener("submit", reportSevereIncident);
 el.createAssignmentForm.addEventListener("submit", createAssignment);
+
+el.filterMineBtn.addEventListener("click", () => {
+  state.filterMine = !state.filterMine;
+  el.filterMineBtn.classList.toggle("active", state.filterMine);
+  renderAssignments();
+});
+
+el.filterPendingBtn.addEventListener("click", () => {
+  state.filterPending = !state.filterPending;
+  el.filterPendingBtn.classList.toggle("active", state.filterPending);
+  renderAssignments();
+});
 
 el.manualStartForm.addEventListener("submit", (e) => {
   e.preventDefault();
