@@ -21,28 +21,31 @@ from app.presentation.middleware import CorrelationIdMiddleware
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Gestiona el ciclo de vida de la aplicación (inicio y apagado)."""
-    logger.info(f"Iniciando {settings.app_name} en entorno [{settings.environment}]...")
-    # Crear tablas en desarrollo o pruebas si no existen
-    try:
-        Base.metadata.create_all(bind=engine)
-        logger.info("Verificación de esquema de base de datos completada.")
-    except Exception as e:
-        logger.warning(f"No fue posible auto-crear tablas de BD al inicio: {e}")
 
-    # Workers de SNS (outbox) y SQS (consumidor) solo si hay tópico y cola configurados
     workers: MessagingWorkers | None = None
-    if settings.messaging_workers_enabled and settings.messaging_configured:
-        workers = MessagingWorkers(SessionLocal)
-        workers.start()
-    else:
-        logger.info("Mensajería SNS/SQS sin configurar: workers no iniciados.")
+    try:
+        logger.info(f"Iniciando {settings.app_name} en entorno [{settings.environment}]...")
+        # Crear tablas en desarrollo o pruebas si no existen
+        try:
+            Base.metadata.create_all(bind=engine)
+            logger.info("Verificación de esquema de base de datos completada.")
+        except Exception as e:
+            logger.warning(f"No fue posible auto-crear tablas de BD al inicio: {e}")
 
-    yield
+        # Workers de SNS (outbox) y SQS (consumidor) solo si hay tópico y cola configurados
+        
+        if settings.messaging_workers_enabled and settings.messaging_configured:
+            workers = MessagingWorkers(SessionLocal)
+            workers.start()
+        else:
+            logger.info("Mensajería SNS/SQS sin configurar: workers no iniciados.")
 
-    if workers:
-        workers.stop()
+        yield
+    finally:
+        if workers:
+            workers.stop()
 
-    logger.info(f"Apagando {settings.app_name}...")
+        logger.info(f"Apagando {settings.app_name}...")
 
 
 def create_app() -> FastAPI:
