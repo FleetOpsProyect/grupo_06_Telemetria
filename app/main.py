@@ -33,7 +33,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             logger.warning(f"No fue posible auto-crear tablas de BD al inicio: {e}")
 
         # Workers de SNS (outbox) y SQS (consumidor) solo si hay tópico y cola configurados
-        
         if settings.messaging_workers_enabled and settings.messaging_configured:
             workers = MessagingWorkers(SessionLocal)
             workers.start()
@@ -63,18 +62,8 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # Configurar CORS permisivo para desarrollo y API Gateway
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
     # Middleware de trazabilidad con Correlation ID
     app.add_middleware(CorrelationIdMiddleware)
-
     # Registrar manejadores globales de excepciones estandarizadas
     register_exception_handlers(app)
 
@@ -90,6 +79,15 @@ def create_app() -> FastAPI:
         include_in_schema=False,
     )
 
+    # Configurar CORS permisivo para desarrollo y API Gateway
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
     # Alias de compatibilidad bajo /api/v1 (oculto en Swagger para evitar duplicados visuales)
     app.include_router(health_router, prefix=settings.api_v1_prefix, include_in_schema=False)
     app.include_router(api_v1_router, prefix=settings.api_v1_prefix, include_in_schema=False)
@@ -102,4 +100,4 @@ app = create_app()
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("app.main:app", host="0.0.0.0", port=settings.port, reload=settings.debug)
+    uvicorn.run("app.main:app", host="127.0.0.1", port=settings.port, reload=settings.debug)
